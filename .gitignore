@@ -1,0 +1,23 @@
+# Simulation output directories (regenerable, ~56 MB of VTK)
+Meinhardt2S/
+Meinhardt3V/
+Schnakenberg2O/
+
+# Simulation output files written to the project root
+*.vtu
+*.pvtu
+*.pvd
+*.h5
+*.xdmf
+/L2.dat
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Windows download metadata (WSL)
+*:Zone.Identifier
+
+# Archived copy of the project skeleton
+cell-motility-esfem.zip

@@ -1,0 +1,20 @@
+name: cell-motility
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - fenics-dolfinx=0.8.*
+  - petsc4py
+  - mpi4py
+  - numpy
+  - scipy
+  - matplotlib
+  - pyvista
+  - gmsh
+  - python-gmsh
+  - pytest
+  - pyyaml
+  - h5py
+  - tqdm
+  - jupyterlab
+  - ipywidgets
