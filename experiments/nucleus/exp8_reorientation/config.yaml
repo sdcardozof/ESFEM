@@ -28,6 +28,6 @@ overrides:
   signal_angle: 0.0
 runs:
   no_switch:        {eta_s: 0.02}
-  switch90:         {eta_s: 0.02, switch_time: 15.0, switch_angle: 90.0}
+  switch90:         {eta_s: 0.02, switch_time: 15.0, switch_angle: 90.0, max_steps: 100000}  # rerun to T=100 after the roundoff fix
   switch180:        {eta_s: 0.02, switch_time: 15.0, switch_angle: 180.0}
   switch180_strong: {eta_s: 0.2,  switch_time: 15.0, switch_angle: 180.0}

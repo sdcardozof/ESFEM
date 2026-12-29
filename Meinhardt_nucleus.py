@@ -151,10 +151,13 @@ def order_elements(dof: np.ndarray) -> np.ndarray:
 def shoelace(dofs_ordered: np.ndarray, xy: np.ndarray) -> tuple[float, np.ndarray]:
     """Signed-area magnitude and centroid of the polygon v0 → mid → v1 → …"""
     loop = dofs_ordered[:, [0, 2]].ravel()       # v0, mid of each element in loop order
-    p, q = xy[loop], np.roll(xy[loop], -1, axis=0)
+    # relative to a reference point: translation-invariant, no roundoff far from the origin
+    ref = xy[loop].mean(axis=0)
+    p = xy[loop] - ref
+    q = np.roll(p, -1, axis=0)
     cross = p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]
     a = 0.5 * cross.sum()
-    c = ((p + q) * cross[:, None]).sum(axis=0) / (6.0 * a)
+    c = ref + ((p + q) * cross[:, None]).sum(axis=0) / (6.0 * a)
     return abs(a), c
 
 
@@ -276,7 +279,9 @@ class Curve:
         lam = lam0
         for _ in range(20):
             F0 = area_of(lam) - self.A_T
-            dF = (area_of(lam + 1e-7) - self.A_T - F0) / 1e-7
+            # A(λ) is exactly quadratic in λ: a central difference is exact for any step
+            d = 1e-2 * (1.0 + abs(lam))
+            dF = (area_of(lam + d) - area_of(lam - d)) / (2.0 * d)
             dlam = -F0 / dF
             lam += dlam
             if abs(dlam) < 1e-12 * (1.0 + abs(lam)):

@@ -196,6 +196,8 @@ def area(dofs: np.ndarray, coordinates: np.ndarray) -> float:
     """
     num_ele, _ = dofs.shape
     _area = 0.0
+    # relative to the mean node: translation-invariant (roundoff far from the origin)
+    coordinates = coordinates - coordinates.mean(axis=0)
     for i in range(num_ele):
         # P2 interval geometry dofmap is [v0, v1, midpoint]: walk v0 → mid → v1
         x1, x2, x3 = dofs[i, 0], dofs[i, 2], dofs[i, 1]
@@ -763,7 +765,10 @@ while t < T:
     lam = lambda_n   # warm-start from previous step
     for _nit in range(20):
         F0   = _area_trial(lam) - A_T
-        dF   = (_area_trial(lam + 1e-7) - A_T - F0) / 1e-7
+        # A(λ) is exactly quadratic in λ: a central difference is exact for any step
+        # (the old 1e-7 forward step drowned in shoelace roundoff far from the origin)
+        _d   = 1e-2 * (1.0 + abs(lam))
+        dF   = (_area_trial(lam + _d) - _area_trial(lam - _d)) / (2.0 * _d)
         dlam = -F0 / dF
         lam += dlam
         # print(f"  Newton iter {_nit}: lam={lam:.6f}, F={F0:.6e}, dF={dF:.6e}, dlam={dlam:.6e}")
