@@ -28,3 +28,17 @@ experiments/*/*/*/
 
 # Default output of Meinhardt_nucleus.py
 Nucleus/
+experiments/fsi_precice/*/fluid-openfoam/[0-9]*
+!experiments/fsi_precice/*/fluid-openfoam/0.orig
+experiments/fsi_precice/*/fluid-openfoam/0
+experiments/fsi_precice/*/fluid-openfoam/constant/polyMesh
+experiments/fsi_precice/*/fluid-openfoam/postProcessing
+experiments/fsi_precice/*/fluid-openfoam/fluid.msh
+experiments/fsi_precice/*/cell-fenicsx/output
+experiments/fsi_precice/*/precice-run
+experiments/fsi_precice/*/**/log.*
+experiments/fsi_precice/*/*.log
+docs/report/*.aux
+docs/report/*.log
+docs/report/*.toc
+docs/report/*.out

@@ -1,0 +1,480 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,frame=single,
+        backgroundcolor=\color{gray!6},rulecolor=\color{gray!40}}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\Gam}{\Gamma(t)}
+\newcommand{\bnu}{\boldsymbol{\nu}}
+\newcommand{\bX}{\mathbf{X}}
+\newcommand{\bff}{\mathbf{f}}
+
+\title{\textbf{Cell motility with ESFEM in FEniCSx}\\[4pt]
+\large Models, code changes, experiments and results\\
+\normalsize Working report — membrane, Meinhardt kinetics, nucleus, chemotaxis, preCICE coupling}
+\author{Sergio Cardozo}
+\date{29 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report summarises the work done on the ESFEM cell-motility code (\code{github.com/sdcardozof/ESFEM}).
+Five bugs in the Meinhardt membrane solver were found and fixed: two in the area constraint, one in the
+normal orientation and two memory leaks. Then a series of numerical experiments were run:
+(i)~Exp~17 spontaneous migration up to $T=50$;
+(ii)~a sweep of membrane tension $k_s$ and bending $k_b$;
+(iii)~a new model of a cell with an elastic nucleus coupled to the membrane by linear springs, and a
+sweep of the spring stiffness $k_c$;
+(iv)~the two parameter sets of the Hernández-Aristizábal (2021) thesis, Exp~8 and Exp~17, on the
+cell with a nucleus, with and without a chemotactic signal; and
+(v)~a re-orientation test for Exp~8 when the signal direction switches.
+Finally, a partitioned fluid--structure coupling of the FEniCSx cell with an OpenFOAM transient flow
+through preCICE was set up.
+The main results:
+\begin{itemize}
+\item The mechanics ($k_s$, $k_b$) change the shape of the cell but not its speed or its turning
+clock.
+\item The turn direction of Exp~17 is decided by small perturbations (initial condition, noise).
+\item A nucleus needs $k_c \gtrsim 5$ to stay inside, and it slows the cell exactly as the drag
+balance predicts.
+\item Exp~17 is exploratory and highly chemotactic. Exp~8 is fast and persistent, and it re-orients
+in 7--34 time units depending on the switch angle.
+\end{itemize}
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{How to read this report}
+\begin{itemize}
+\item Section~\ref{sec:models} gives the equations of every model in the code.
+\item Section~\ref{sec:fixes} lists all bug fixes and code changes. \textbf{Read this one}: some of
+the fixes affect results obtained with the original \code{Meinhardt\_v3.py}.
+\item Sections~\ref{sec:exp17}--\ref{sec:reo} cover the experiments, one study per section, each with
+its main conclusion first.
+\item Section~\ref{sec:fsi} covers the preCICE / OpenFOAM coupling (status: in progress).
+\item Section~\ref{sec:next} lists open issues and suggested next steps.
+\item Appendix~\ref{app:files} maps every result to its folder in the repository.
+\end{itemize}
+Every study folder also contains \code{findings.md} (discussion), \code{summary.md} (tables),
+\code{config.yaml} (exact parameters) and animations (\code{animation\_all.gif},
+\code{<run>/animation.gif}).
+
+%=====================================================================
+\section{Models}\label{sec:models}
+
+\subsection{Membrane: BGN scheme with area constraint}
+The membrane $\Gam$ is a closed curve, discretised with quadratic (P2) interval elements of size
+$h=0.02$ (about 314 elements, 628 nodes) and initially a unit circle. Its normal velocity follows the
+evolution law (master's thesis, Table~2.1)
+\begin{equation}
+  \omega V \,=\, k_p\, a_1 \;-\; k_s H \;+\; k_b\!\left(\Delta_\Gamma H + \tfrac12 H^3\right)
+  \;+\; \bff\cdot\bnu \;+\; \lambda ,
+  \label{eq:evol}
+\end{equation}
+where $H$ is the curvature, $a_1$ the activator (protrusion), $\bff$ an external force density
+(springs or fluid) and $\lambda$ a Lagrange multiplier for the enclosed area. In the
+Barrett--Garcke--Nürnberg (BGN) mixed form, one solves for $(\bX^{m+1},H^{m+1})$:
+\begin{align}
+  \omega\, \frac{\bX^{m+1}-\bX^m}{\tau}\cdot\bnu^m\,\varphi
+  + k_s H\varphi + k_b \nabla_\Gamma H\cdot\nabla_\Gamma\varphi
+  - \tfrac12 k_b (H^m)^2 H\varphi
+  &= (k_p a_1 + \bff\cdot\bnu + \lambda)\varphi, \\
+  H\bnu^m\cdot\boldsymbol{\xi} - \nabla_\Gamma \bX^{m+1} : \nabla_\Gamma\boldsymbol{\xi} &= 0 .
+\end{align}
+The system is linear in $\lambda$, so it is solved twice: once with the forcing ($\bX_f$) and once
+with a unit $\lambda$ ($\bX_b$). Then $\bX = \bX_f + \lambda\bX_b$. The multiplier $\lambda$ is found
+by Newton iteration so that the shoelace area of $\bX$ equals the initial area \emph{exactly}. In all
+runs below the area is conserved to $10^{-13}$--$10^{-11}$ relative error.
+
+\subsection{Meinhardt reaction--diffusion (Hernández-Aristizábal 2021, §3)}
+The model has an activator $a_1$ and a local inhibitor $a_3$ on $\Gam$, and a global inhibitor $a_2$
+(scalar):
+\begin{align}
+\partial^\bullet a_1 + a_1\nabla_\Gamma\!\cdot\mathbf{v} - d_1\Delta_\Gamma a_1
+  &= \gamma\Big[\frac{s_e\,(a_1^2/a_2 + k_1)}{(s_3+a_3)(1+s_1a_1^2)} - r_1a_1\Big],\\
+\frac{d a_2}{dt} &= \gamma\, r_2\,(\langle a_1\rangle - a_2),\\
+\partial^\bullet a_3 + a_3\nabla_\Gamma\!\cdot\mathbf{v} - d_3\Delta_\Gamma a_3
+  &= \gamma\,(k_2 a_1 - r_3 a_3),\\
+s_e &= r_1\Big(1 + \eta_s\,\frac{|\Gam|}{H_x^2(x)}\Big)(1+\eta_n\,\mathrm{RND}),
+\end{align}
+where $H_x$ is the distance to the signal source. The equations are solved with backward Euler and
+Newton (PETSc SNES).
+
+\begin{table}[H]\centering\small
+\caption{Meinhardt parameters. Fixed values (thesis Table~3.2) and the two variable sets documented
+in \code{docs/meinhardt\_model.md}.}
+\begin{tabular}{lcccccccccc}
+\toprule
+ & $\gamma$ & $k_1$ & $s_3$ & $r_1$ & $r_2$ & $r_3$ & $k_2$ & $s_1$ & $d_1$ & $d_3$\\
+\midrule
+Exp 17 (spontaneous) & 2500 & 0.1 & 0.2 & 0.02 & 0.03 & 0.013 & 0.005 & 0.005 & 1 & 2\\
+Exp 8 (chemotactic)  & 2500 & 0.1 & 0.2 & 0.02 & 0.03 & 0.013 & 0.0025 & 0.005 & 10 & 20\\
+\bottomrule
+\end{tabular}\\[3pt]
+Mechanics (default): $k_p=2$, $k_s=20$, $k_b=3$, $\omega=1$, $\lambda_0=11$; $\tau=10^{-3}$;
+signal $\eta_s=0.02$, noise $\eta_n=0.01$ (when used).
+\end{table}
+
+\subsection{Cell with a nucleus (new, \code{Meinhardt\_nucleus.py})}
+The nucleus is a second closed curve, radius $r_N=0.4$. It has its own BGN problem and area
+constraint, with tension $k_{s,N}=20$, bending $k_{b,N}=3$, drag $\omega_N=1$ and no activity. Its
+mesh is the membrane mesh scaled by $r_N$, which gives a one-to-one node pairing. Each pair $j$ is
+joined by a linear spring with rest length $L_0 = R - r_N = 0.6$:
+\begin{equation}
+  \bff_M^j = -k_c\, s_j\,\mathbf{e}_j, \qquad
+  \bff_N^j = +k_c\, s_j\,\mathbf{e}_j \,\frac{w_M^j}{w_N^j},\qquad s_j = |\bX_j-\mathbf{Y}_j| - L_0,
+\end{equation}
+where $w$ are the lumped arclength weights, chosen so that the total forces are equal and opposite.
+The spring forces enter Eq.~\eqref{eq:evol} explicitly, and only their normal components act.
+Derivation and stability limit ($\tau k_c/(\omega_N r_N)\lesssim 1$) are in
+\code{docs/math/nucleus\_model.md}. At equilibrium, $\lambda_N = k_{s,N}/r_N - \tfrac12 k_{b,N}/r_N^3 = 26.56$.
+
+\subsection{Signal source modes}
+\begin{itemize}
+\item \textbf{fixed}: the source is a fixed point. The run stops when the cell centroid gets within
+1.5 of it, because $s_e\propto H_x^{-2}$ is singular at the source.
+\item \textbf{relative} (new): the source is kept at distance 6 from the cell centroid in a
+prescribed direction, which can switch at a given time. The stimulus strength therefore stays
+constant over long runs (Section~\ref{sec:reo}).
+\end{itemize}
+
+%=====================================================================
+\section{Bug fixes and code changes}\label{sec:fixes}
+
+\begin{longtable}{p{0.27\textwidth}p{0.40\textwidth}p{0.25\textwidth}}
+\toprule
+\textbf{Problem} & \textbf{Cause and fix} & \textbf{Effect}\\
+\midrule\endhead
+Area collapse in Exp~17 (v3) &
+Newton derivative missing $-A_T$: $dF = (A(\lambda+\delta) - F_0)/\delta$. Since $F_0 = A-A_T$, this gives $dF\approx A_T/\delta$, so $\lambda$ never moved. Fixed. &
+Area now conserved to $10^{-13}$.\\
+Area reported as $\pi/2$ &
+The shoelace formula walked P2 nodes in the order $[v_0,v_1,\text{mid}]$ (the dolfinx order) instead of along the curve. Now it walks $v_0\to\text{mid}\to v_1$. &
+Correct area and centroid.\\
+Blow-up at $t\approx0.4$ &
+The normal sign was chosen per element with \code{sign(n·x)}, which flips once the cell crosses the origin. Now one global sign is fixed at $t=0$ (with a check). &
+Cells can migrate arbitrarily far.\\
+v3 runs dying at $\sim$11.5k steps &
+Memory leak of 0.8~MB/step: forms, matrices and KSP were rebuilt every step. Now they are built once and reassembled. &
+Memory flat (181~MB), 2.5$\times$ faster, results identical to $10^{-11}$.\\
+Nucleus runs OOM-killed at $t\approx82$ &
+\code{petsc.assemble\_vector(form)} allocated a new PETSc Vec every call (27~kB/step). Now a pre-allocated vector is reused. &
+Memory flat; results bit-identical.\\
+NaN at $t=90$ (cell $\sim$370 from origin) &
+Shoelace roundoff grows like $|x|^2$, and at that distance it exceeded the Newton forward-difference step. Fixes: coordinates taken relative to the mean node, and an exact central difference (the area is quadratic in $\lambda$). Applied to v3, the nucleus script and the FSI participant. &
+Results unchanged to $4\times10^{-10}$; long runs are safe.\\
+Nucleus integrals wrong &
+The nucleus shared the membrane's \code{ufl.Mesh}, so membrane forms integrated over the nucleus (length 2.51 instead of 6.28). The nucleus now has its own domain. &
+Correct coupling.\\
+Parallel runs colliding &
+\code{L2.dat} and \code{circle.xdmf} were written to the repository root (HDF5 lock). Moved to \code{output\_dir}. &
+Studies can run in parallel.\\
+Spurious turns in Exp 8 &
+The turn detector used only a relative prominence. It now has an absolute floor of 0.01 in max$|H|$. &
+Earlier summaries unchanged.\\
+\bottomrule
+\end{longtable}
+
+\noindent\textbf{Note:} \code{Meinhardt\_v1.py} and \code{Meinhardt\_v2.py} still contain the
+first three bugs. They were not modified, as requested.
+
+\paragraph{New tools.}
+\begin{itemize}
+\item \code{scripts/run\_study.py}: runs a YAML study in parallel and resumably.
+\item \code{scripts/analyze\_study.py}, \code{analyze\_nucleus.py}, \code{analyze\_reorientation.py}:
+analysis and summary tables.
+\item \code{scripts/animate*.py}: GIF animations similar to ParaView.
+\item \code{scripts/progress.sh}: live progress of a running simulation.
+\end{itemize}
+Long runs are launched with \code{systemd-run --user}, so they survive closing the terminal (linger
+enabled).
+
+%=====================================================================
+\section{Exp 17 spontaneous migration, $T=50$}\label{sec:exp17}
+\textbf{Result: periodic turning on a star-shaped path.} After the fixes, Exp~17 runs to $T=50$
+without problems:
+\begin{itemize}
+\item area error about $2\times10^{-13}$;
+\item $\lambda\to 14$, max$|H|$ between 1.0 and 1.25.
+\end{itemize}
+The cell polarises (two activator peaks), moves at speed about 2.6 and turns every
+$\approx4.95$ time units by $\approx75^\circ$. Net displacement is 9.6 over a path of 131, so the
+cell mostly circles (Fig.~\ref{fig:exp17}).
+\begin{figure}[H]\centering
+\includegraphics[width=0.55\textwidth]{figs/exp17_T50_traj.png}
+\caption{Centroid trajectory of Exp 17 up to $T=50$ (\code{Meinhardt3V/exp17\_T50}).}\label{fig:exp17}
+\end{figure}
+
+%=====================================================================
+\section{Membrane mechanics: $k_s$ / $k_b$ sweep}\label{sec:kskb}
+Eleven runs with Exp~17 kinetics, $T=25$: $k_s\in\{5,10,20,40,80\}$ at $k_b=3$,
+$k_b\in\{0.3,1,3,10,30\}$ at $k_s=20$, and the corners $(5,0.3)$ and $(80,30)$.
+
+\textbf{Result: mechanics changes the shape only.}
+\begin{itemize}
+\item max$|H|$ decreases monotonically with $k_s$ and $k_b$ (from 2.18 down to 1.04).
+\item Speed (2.72--2.83), turn period (4.84--5.26) and turn angle ($\approx75^\circ$, $82$--$83^\circ$
+for $k_b\ge10$) are essentially independent of the mechanics.
+\item $\lambda$ follows the force balance $\lambda \approx k_s - k_p\langle a_1\rangle - k_b/2$, and
+is negative for $k_s=5$.
+\item The trajectories look very different (circles, zigzags, mixtures) only because the
+\emph{direction} of each turn changes. This pointed to sensitivity to small perturbations, which
+Section~\ref{sec:mp} confirms.
+\item Mesh quality stays good ($h_{\max}/h_{\min}\le1.24$), except for the soft corner (1.86).
+\end{itemize}
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{figs/kskb_traj.png}
+\caption{Trajectories of the $k_s/k_b$ sweep.}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\caption{$k_s/k_b$ sweep (from \code{experiments/parameter\_studies/ks\_kb\_sweep/summary.md}).}
+\begin{tabular}{lcccccccc}
+\toprule
+Run & $k_s$ & $k_b$ & $\lambda_f$ & max$|H|$ & speed & persistence & period & mean $|$turn$|$\\
+\midrule
+ks05\_kb3 & 5 & 3 & $-0.94$ & 1.49 & 2.73 & 0.77 & 5.16 & 74$^\circ$\\
+ks10\_kb3 & 10 & 3 & 3.97 & 1.37 & 2.74 & 0.59 & 5.10 & 75$^\circ$\\
+ks20\_kb3 & 20 & 3 & 13.94 & 1.25 & 2.75 & 0.09 & 4.95 & 75$^\circ$\\
+ks40\_kb3 & 40 & 3 & 33.97 & 1.16 & 2.77 & 0.21 & 4.91 & 76$^\circ$\\
+ks80\_kb3 & 80 & 3 & 74.00 & 1.10 & 2.80 & 0.44 & 4.96 & 76$^\circ$\\
+ks20\_kb0.3 & 20 & 0.3 & 15.32 & 1.42 & 2.72 & 0.06 & 5.08 & 75$^\circ$\\
+ks20\_kb1 & 20 & 1 & 14.94 & 1.35 & 2.75 & 0.09 & 4.95 & 75$^\circ$\\
+ks20\_kb10 & 20 & 10 & 10.45 & 1.14 & 2.83 & 0.75 & 4.84 & 82$^\circ$\\
+ks20\_kb30 & 20 & 30 & 0.48 & 1.06 & 2.81 & 0.42 & 4.91 & 83$^\circ$\\
+ks05\_kb0.3 & 5 & 0.3 & $-0.07$ & 2.18 & 2.75 & 0.08 & 5.26 & 69$^\circ$\\
+ks80\_kb30 & 80 & 30 & 60.50 & 1.04 & 2.81 & 0.10 & 4.86 & 77$^\circ$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Cell with a nucleus: $k_c$ sweep}\label{sec:kc}
+Exp~17 kinetics with the nucleus, $T=25$, $k_c\in\{0,1,3,5,7,10,30,100\}$, plus a soft nucleus and
+a high-drag nucleus at $k_c=10$.
+
+\textbf{Results.}
+\begin{enumerate}
+\item \textbf{Critical stiffness $3<k_c^*<5$.} For $k_c\le3$ the membrane runs over the nucleus
+during the initial polarisation ($t=0.33$--$0.56$). All runs with $k_c\ge5$ complete.
+\item \textbf{Speed is set by the total drag.} The speed is 1.87 for all $k_c\ge5$, against 2.75
+without a nucleus, and 0.90 with $\omega_N=5$. This matches $v = v_0/(1+\omega_N r_N/R)$.
+\item \textbf{Nucleus lag $\delta\approx\omega_N v\, r_N/k_c$}: 0.156, 0.110, 0.077, 0.025 and
+0.008 for $k_c=5,7,10,30,100$, within 1--5\% of the prediction.
+\item The nucleus stiffness hardly matters at this load: the soft-nucleus run equals $k_c=10$.
+\item The turning clock is unchanged (period 4.9--5.1, angle 75--79$^\circ$).
+\end{enumerate}
+\textbf{Chosen value: $k_c=10$.} It gives a safety factor of about 2--3 over $k_c^*$, a minimum gap
+of 0.47, a moderate stretch ($+0.21$ max) and a small lag of 0.08, and it is far from the explicit
+stability limit ($\sim400$).
+\begin{figure}[H]\centering
+\includegraphics[width=0.48\textwidth]{figs/kc_gap.png}\hfill
+\includegraphics[width=0.48\textwidth]{figs/kc10_frame.png}
+\caption{Left: minimum membrane--nucleus gap over time. Right: final frame for $k_c=10$ (springs
+coloured by stretch, membrane by activator).}
+\end{figure}
+
+%=====================================================================
+\section{Thesis parameter sets: Exp 8 vs Exp 17 with a nucleus}\label{sec:mp}
+Eight runs at $k_c=10$, $T=25$; the signal source is at $(6,0)$, on the side opposite to the
+spontaneous direction of the Exp~17 cell.
+
+\begin{table}[H]\centering\small
+\caption{Results (\code{experiments/nucleus/meinhardt\_params}). CI = chemotactic index
+(displacement toward the source / path length).}
+\begin{tabular}{llcccccc}
+\toprule
+Run & changes & result & speed & net & persistence & CI & turns / period\\
+\midrule
+exp17 & -- & done & 1.88 & 4.6 & 0.09 & -- & 5 / 4.95\\
+exp17\_seed1 & seed 1 & done & 1.80 & 2.1 & 0.04 & -- & 4 / 4.93\\
+exp17\_seed2 & seed 2 & done & 1.77 & 24.9 & 0.51 & -- & 4 / 5.13\\
+exp17\_noise & $\eta_n=0.01$ & done & 1.88 & 30.5 & 0.58 & -- & 5 / 4.92\\
+exp17\_chemo & $\eta_s=0.02,\eta_n=0.01$ & reached source $t=2.43$ & 2.72 & 4.5 & 0.77 & $+0.77$ & --\\
+exp8\_spont & Exp 8 & done & 4.50 & 111.0 & 1.00 & -- & 0\\
+exp8\_noise & + noise & done & 4.50 & 111.0 & 1.00 & -- & 0\\
+exp8\_chemo & + signal & done & 4.50 & 110.6 & 1.00 & $+0.81$ & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Exp 17: exploratory and strongly chemotactic.}
+\begin{itemize}
+\item Changing only the random seed of the initial condition gives a completely different path,
+while the period and the angle stay the same. \emph{The turn direction is decided by small
+perturbations.}
+\item With the signal, the cell reverses its direction and reaches the source in 2.4 time units.
+\end{itemize}
+
+\textbf{Exp 8: fast, straight, persistent.}
+\begin{itemize}
+\item Speed 4.5, no turns, nearly round cell (max$|H|=1.02$). Noise has no visible effect.
+\item With a fixed source, the cell polarises toward the source side but then goes straight past it
+(closest approach 4.95).
+\end{itemize}
+These behaviours match the thesis description: Exp~17 has competing pseudopods and a zigzag, Exp~8 a
+round shape and directional motion.
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{figs/mp_traj.png}
+\caption{Trajectories of the Exp 8 / Exp 17 study.}
+\end{figure}
+
+%=====================================================================
+\section{Exp 8 re-orientation after a signal switch}\label{sec:reo}
+\textbf{Protocol.} The thesis reports re-orientation about 135 time units after the source changes.
+A cell moving at speed 4.5 would travel about 675 units in that time, so a fixed source would fade
+($s_e\propto H_x^{-2}$). The \emph{relative} source mode is therefore used: the source stays at
+distance 6 in direction $0^\circ$ until $t=15$, then switches. Exp~8 kinetics, $k_c=10$,
+$\eta_n=0.01$. The re-orientation time is the time after the switch from which the heading stays
+within $30^\circ$ of the new direction.
+
+\begin{table}[H]\centering\small
+\caption{Re-orientation (\code{experiments/nucleus/exp8\_reorientation/reorientation.md}).}
+\begin{tabular}{llccccc}
+\toprule
+Run & signal & $|\Delta|$ before & time to $|\Delta|<90^\circ$ & \textbf{re-orientation time} & sense & $|\Delta|$ final\\
+\midrule
+no\_switch & $\eta_s=0.02$ & $8^\circ$ & -- & -- & -- & $0^\circ$\\
+switch90 & $0^\circ\to90^\circ$ & $8^\circ$ & immediate & \textbf{7.4} & CCW & $0^\circ$\\
+switch180 & $0^\circ\to180^\circ$ & $8^\circ$ & 25.7 & \textbf{33.7} & CCW & $0^\circ$\\
+switch180\_strong & $\eta_s=0.2$, $0^\circ\to180^\circ$ & $0^\circ$ & 6.1 & \textbf{6.9} & CW & $0^\circ$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Results.}
+\begin{itemize}
+\item With the thesis signal strength, the Exp~8 cell \emph{does} re-orient, and it stays aligned
+afterwards.
+\item A $90^\circ$ switch takes about 7 time units.
+\item A reversal takes about 34: almost nothing happens for $\sim$20 time units while the signal acts
+nearly symmetrically on the cell's back, then the cell makes a wide turn.
+\item A 10$\times$ stronger signal reverses about 5$\times$ faster.
+\item These times are shorter than the $\approx135$ of the thesis. One possible reason is that the
+thesis used a fixed source, which weakens as the cell travels.
+\end{itemize}
+\noindent The \code{switch90} run was first stopped by the roundoff bug at $t=90$ (it was already
+re-oriented by then). It was rerun to $T=100$ after the fix.
+\begin{figure}[H]\centering
+\includegraphics[width=0.85\textwidth]{figs/reo_mis.png}\\
+\includegraphics[width=0.95\textwidth]{figs/reo_paths.png}
+\caption{Top: misalignment between heading and signal direction (switch at $t=15$, dashed line).
+Bottom: paths before (blue) and after (red) the switch.}
+\end{figure}
+
+%=====================================================================
+\section{Fluid--structure coupling with preCICE and OpenFOAM}\label{sec:fsi}
+\textbf{Goal:} couple the FEniCSx cell with a transient CFD model in OpenFOAM.
+
+\textbf{Installation (WSL).}
+\begin{itemize}
+\item Already present: preCICE 3.3.1, OpenFOAM v2512, the OpenFOAM--preCICE adapter 1.3.1 (built)
+and the preCICE tutorials.
+\item Added: the Python bindings \code{pyprecice} 3.5.0, installed in the user site; they work
+together with dolfinx 0.10.
+\end{itemize}
+
+\textbf{Test case} (\code{experiments/fsi\_precice/cell\_channel}).
+\begin{itemize}
+\item Fluid: a 2D channel $[-6,14]\times[-4,4]$ with the cell (radius 1) at the origin, solved with
+\code{pimpleFoam}.
+\item Flow: inflow ramped to $U=1$, $\nu=0.02$, which gives $\mathrm{Re}=100$, the vortex-shedding
+regime.
+\item Mesh: 15.7k hexahedra (gmsh $\to$ \code{gmshToFoam}), 128 faces on the cell, moved with
+\code{displacementLaplacian}.
+\item Cell: passive (no Meinhardt activity) and soft ($k_s=1$, $k_b=0.1$), adherent ($\omega=20$),
+P2 mesh with $h=0.05$.
+\end{itemize}
+
+\textbf{Data exchange.}
+\begin{itemize}
+\item Fluid $\to$ cell: \code{Stress}, the traction $p\,\mathbf{n}_f + $ viscous part, a force per
+length. It enters as $\bff$ in Eq.~\eqref{eq:evol}. A constant pressure offset is absorbed by
+$\lambda$.
+\item Cell $\to$ fluid: \code{Displacement}.
+\item Both mappings are read-consistent partition-of-unity RBF.
+\end{itemize}
+
+\textbf{Finding: explicit coupling is unconditionally unstable here.}
+\begin{itemize}
+\item A membrane moving at normal speed $V$ produces a fluid pressure $p\sim\rho LV/\Delta t$
+(incompressibility). The overdamped membrane responds with $V'=p/\omega$.
+\item The amplification per window is therefore $\rho L/(\omega\Delta t)\approx10$, and it grows as
+$\Delta t$ decreases. This is the analogue of the added-mass instability.
+\item It was observed in the runs: the Courant number grew about $6\times$ per window. A fluid-only
+run is stable.
+\item The coupling was therefore switched to \textbf{parallel-implicit with IQN-ILS} quasi-Newton
+acceleration, with checkpointing of the cell state.
+\end{itemize}
+\textbf{Status.}
+\begin{itemize}
+\item A test up to $t=1$ (the end of the inflow ramp) runs stably with about 3.5 coupling
+iterations per window, Courant number 0.54, and the cell area conserved exactly.
+\item The force on the cell reaches $F_x\approx9$ during the ramp. This is plausible: on top of the
+drag, the accelerating flow adds a pressure-gradient (added-mass) force
+$\rho V_{\text{cell}}(1+C_a)\,dU/dt \approx 2\pi$.
+\item The cell drifts slowly downstream ($0.11$ by $t=1$), as expected for $\omega=20$.
+\item The full $T=20$ run (vortex shedding) has been launched; results will be in
+\code{cell-fenicsx/output/passive/}.
+\end{itemize}
+
+\textbf{How to run:}
+\begin{lstlisting}
+cd experiments/fsi_precice/cell_channel
+fluid-openfoam/make_case.sh     # mesh (once)
+./clean.sh && ./run_all.sh      # fluid + cell, logs in */log.*
+\end{lstlisting}
+
+%=====================================================================
+\section{Open issues and next steps}\label{sec:next}
+\begin{enumerate}
+\item \textbf{FSI:} validate the implicit coupling and run the Re = 100 case. Then use the active
+(Meinhardt) cell to study migration under flow (rheotaxis), and remeshing for large displacements.
+\item \textbf{Exp 8 with a fixed source} at large distance, to compare directly with the thesis's
+135-time-unit re-orientation.
+\item \textbf{Sensitivity of the turn direction}: an ensemble over seeds would give a turn-direction
+statistic (probability of a left turn) instead of a single path.
+\item \textbf{Nucleus}: tangential spring forces and torque, nonlinear (stiffening) springs, a
+deformable nucleus under higher $k_p$.
+\item The thesis's other experiments need their variable parameters (the full Table~3.2).
+\item \code{Meinhardt\_v1/v2} still contain the original bugs.
+\end{enumerate}
+
+%=====================================================================
+\appendix
+\section{Where things are}\label{app:files}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\code{Meinhardt\_v3.py} & membrane + Meinhardt (fixed). Params \code{params\_meinhardt.py}\\
+\code{Meinhardt\_nucleus.py} & membrane + nucleus + springs + signal modes. Params \code{params\_nucleus.py}\\
+\code{docs/math/nucleus\_model.md} & nucleus model derivation\\
+\code{Meinhardt3V/exp17\_T50/} & Exp 17, $T=50$\\
+\code{experiments/parameter\_studies/ks\_kb\_sweep/} & Section \ref{sec:kskb}\\
+\code{experiments/nucleus/kc\_sweep/} & Section \ref{sec:kc}\\
+\code{experiments/nucleus/meinhardt\_params/} & Section \ref{sec:mp}\\
+\code{experiments/nucleus/exp8\_reorientation/} & Section \ref{sec:reo}\\
+\code{experiments/fsi\_precice/cell\_channel/} & Section \ref{sec:fsi}\\
+\code{scripts/} & study runner, analysis, animation, progress\\
+\bottomrule
+\end{tabularx}
+
+\end{document}

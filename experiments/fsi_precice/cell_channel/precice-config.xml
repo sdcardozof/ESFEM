@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Cell (FEniCSx, evolving membrane curve) in a 2D channel flow (OpenFOAM pimpleFoam).
+
+  Fluid → Cell : Stress (traction of the fluid on the membrane, force per length,
+                 = p n_f + viscous part; n_f points into the cell) on the fluid face centres
+  Cell  → Fluid: Displacement of the membrane from its initial position, at the cell nodes
+
+  Both participants receive the other's mesh and map in the read direction with a
+  consistent constraint (Stress and Displacement are both intensive quantities).
+  Implicit coupling (IQN-ILS): explicit coupling is unstable here. A membrane moving with
+  normal speed V makes the incompressible fluid accelerate, p ~ ρ L V / Δt, and the overdamped
+  membrane answers with V' = p / ω: amplification ρ L / (ω Δt) ≈ 10 per window (worse for
+  smaller Δt), the analogue of the added-mass instability. Time window = fluid time step.
+-->
+<precice-configuration>
+  <log>
+    <sink filter="%Severity% > debug and %Rank% = 0"
+          format="---[precice] %ColorizedSeverity% %Message%" enabled="true" />
+  </log>
+
+  <data:vector name="Stress" />
+  <data:vector name="Displacement" />
+
+  <mesh name="Fluid-Mesh" dimensions="2">
+    <use-data name="Stress" />
+    <use-data name="Displacement" />
+  </mesh>
+
+  <mesh name="Cell-Mesh" dimensions="2">
+    <use-data name="Stress" />
+    <use-data name="Displacement" />
+  </mesh>
+
+  <participant name="Fluid">
+    <provide-mesh name="Fluid-Mesh" />
+    <receive-mesh name="Cell-Mesh" from="Cell" />
+    <write-data name="Stress" mesh="Fluid-Mesh" />
+    <read-data name="Displacement" mesh="Fluid-Mesh" />
+    <mapping:rbf direction="read" from="Cell-Mesh" to="Fluid-Mesh" constraint="consistent">
+      <basis-function:compact-polynomial-c6 support-radius="0.3" />
+    </mapping:rbf>
+  </participant>
+
+  <participant name="Cell">
+    <provide-mesh name="Cell-Mesh" />
+    <receive-mesh name="Fluid-Mesh" from="Fluid" />
+    <write-data name="Displacement" mesh="Cell-Mesh" />
+    <read-data name="Stress" mesh="Cell-Mesh" />
+    <mapping:rbf direction="read" from="Fluid-Mesh" to="Cell-Mesh" constraint="consistent">
+      <basis-function:compact-polynomial-c6 support-radius="0.3" />
+    </mapping:rbf>
+    <watch-point mesh="Cell-Mesh" name="Front" coordinate="-1.0;0.0" />
+    <watch-point mesh="Cell-Mesh" name="Top" coordinate="0.0;1.0" />
+  </participant>
+
+  <m2n:sockets acceptor="Fluid" connector="Cell" exchange-directory=".." />
+
+  <coupling-scheme:parallel-implicit>
+    <participants first="Fluid" second="Cell" />
+    <time-window-size value="0.005" />
+    <max-time value="20" />
+    <exchange data="Stress" mesh="Fluid-Mesh" from="Fluid" to="Cell" />
+    <exchange data="Displacement" mesh="Cell-Mesh" from="Cell" to="Fluid" />
+    <max-iterations value="50" />
+    <relative-convergence-measure limit="1e-3" data="Displacement" mesh="Cell-Mesh" />
+    <relative-convergence-measure limit="1e-3" data="Stress" mesh="Fluid-Mesh" />
+    <acceleration:IQN-ILS>
+      <data name="Displacement" mesh="Cell-Mesh" />
+      <data name="Stress" mesh="Fluid-Mesh" />
+      <preconditioner type="residual-sum" />
+      <filter type="QR2" limit="1e-2" />
+      <initial-relaxation value="0.1" />
+      <max-used-iterations value="100" />
+      <time-windows-reused value="15" />
+    </acceleration:IQN-ILS>
+  </coupling-scheme:parallel-implicit>
+</precice-configuration>
