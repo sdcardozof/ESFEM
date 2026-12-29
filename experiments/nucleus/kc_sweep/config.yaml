@@ -1,0 +1,31 @@
+# Membrane + elastic nucleus (Meinhardt_nucleus.py): spring-stiffness sweep.
+#
+# Base: params_nucleus.py = Exp 17 membrane/RDS + nucleus r_N = 0.4, ks_N = 20, kb_N = 3,
+# omega_N = 1. T = 25 (≈ 5 turning cycles of the nucleus-free cell).
+#
+# k_c sets how strongly the nucleus is tied to the membrane. With k_c = 0 the membrane
+# runs into the nucleus at t ≈ 0.4 (control). Protrusion forces are O(10), so k_c from 1
+# (very loose: large stretch) to 100 (nearly rigid spokes) spans loose → stiff coupling.
+# Explicit springs are stable for dt·k_c/(omega_N·r_N) ≲ 1, i.e. k_c ≲ 400 here.
+#
+# Two extra runs at k_c = 10 probe the nucleus itself: a soft nucleus (low ks_N, kb_N)
+# and a high-drag nucleus (omega_N = 5, e.g. resistance of the surrounding cytoplasm).
+
+study_name: kc_sweep
+script: Meinhardt_nucleus.py
+base_params: params_nucleus
+max_parallel: 6
+overrides:
+  max_steps: 25000
+  impresion: 250
+runs:
+  kc0:        {k_c: 0.0}                  # control: no springs → contact
+  kc1:        {k_c: 1.0}
+  kc3:        {k_c: 3.0}
+  kc5:        {k_c: 5.0}                  # added: k_c = 1, 3 lose the nucleus
+  kc7:        {k_c: 7.0}                  #        → locate the critical stiffness
+  kc10:       {k_c: 10.0}                 # reference
+  kc30:       {k_c: 30.0}
+  kc100:      {k_c: 100.0}
+  kc10_soft:  {k_c: 10.0, ks_N: 5.0, kb_N: 0.5}
+  kc10_drag5: {k_c: 10.0, omega_N: 5.0}

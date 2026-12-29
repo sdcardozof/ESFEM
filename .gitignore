@@ -23,5 +23,8 @@ __pycache__/
 cell-motility-esfem.zip
 
 # Parameter-study run outputs and generated params (keep config, summary, findings, plots)
-experiments/parameter_studies/*/*/
+experiments/*/*/*/
 *.gif
+
+# Default output of Meinhardt_nucleus.py
+Nucleus/

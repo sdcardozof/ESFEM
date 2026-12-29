@@ -1,5 +1,6 @@
 """Run a parameter study of Meinhardt_v3.py from a YAML config, several runs in parallel.
 
+The simulation script is `script` in the config (default Meinhardt_v3.py).
 For each run, writes a parameter module (base params + overrides) to
 <study_dir>/params/ and runs Meinhardt_v3.py with output in <study_dir>/<run>/.
 Runs that already have a simulation_log.txt are skipped, so re-launching resumes.
@@ -37,7 +38,8 @@ def write_params(param_dir: str, run: str, base: str, values: dict, out_dir: str
     return mod
 
 
-def run_one(run: str, mod: str, param_dir: str, out_dir: str) -> tuple[str, int, float]:
+def run_one(run: str, mod: str, param_dir: str, out_dir: str,
+            script: str = "Meinhardt_v3.py") -> tuple[str, int, float]:
     """Run one simulation; return (run, exit code, wall time in s)."""
     env = dict(os.environ, MPLBACKEND="Agg", MEINHARDT_PARAMS=mod,
                OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
@@ -45,7 +47,7 @@ def run_one(run: str, mod: str, param_dir: str, out_dir: str) -> tuple[str, int,
                PYTHONPATH=os.pathsep.join([param_dir, ROOT]))
     t0 = time.time()
     with open(os.path.join(out_dir, "run.log"), "w") as fh:
-        rc = subprocess.call([sys.executable, "Meinhardt_v3.py"], cwd=ROOT,
+        rc = subprocess.call([sys.executable, script], cwd=ROOT,
                              env=env, stdout=fh, stderr=subprocess.STDOUT)
     return run, rc, time.time() - t0
 
@@ -70,7 +72,7 @@ def main() -> None:
         os.makedirs(out_dir, exist_ok=True)
         mod = write_params(param_dir, run, cfg["base_params"],
                            {**cfg.get("overrides", {}), **values}, out_dir)
-        jobs.append((run, mod, param_dir, out_dir))
+        jobs.append((run, mod, param_dir, out_dir, cfg.get("script", "Meinhardt_v3.py")))
 
     log.info("%d runs to do, %d in parallel", len(jobs), cfg.get("max_parallel", 4))
     with ThreadPoolExecutor(max_workers=cfg.get("max_parallel", 4)) as pool:
