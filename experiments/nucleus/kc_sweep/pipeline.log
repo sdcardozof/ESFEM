@@ -1,0 +1,48 @@
+16:04:38 skip kc0 (already finished)
+16:04:38 skip kc1 (already finished)
+16:04:38 skip kc3 (already finished)
+16:04:38 skip kc10 (already finished)
+16:04:38 skip kc30 (already finished)
+16:04:38 skip kc100 (already finished)
+16:04:38 skip kc10_soft (already finished)
+16:04:38 skip kc10_drag5 (already finished)
+16:04:38 2 runs to do, 6 in parallel
+16:07:42 kc5          exit=0  184 s
+16:07:43 kc7          exit=0  184 s
+16:07:43 study done
+Traceback (most recent call last):
+  File "/home/sdcar/FEniCS/scripts/analyze_nucleus.py", line 182, in <module>
+    main()
+  File "/home/sdcar/FEniCS/scripts/analyze_nucleus.py", line 100, in main
+    r = analyze_run(run, d, T)
+        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sdcar/FEniCS/scripts/analyze_nucleus.py", line 40, in analyze_run
+    N = load_dat(os.path.join(d, "Nucleus.dat"))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sdcar/FEniCS/scripts/analyze_study.py", line 44, in load_dat
+    width = max(len(r) for r in rows)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: max() iterable argument is empty
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+wrote experiments/nucleus/kc_sweep/kc0/animation.gif (0.1 MB)
+wrote experiments/nucleus/kc_sweep/kc1/animation.gif (0.1 MB)
+wrote experiments/nucleus/kc_sweep/kc3/animation.gif (0.1 MB)
+wrote experiments/nucleus/kc_sweep/kc100/animation.gif (1.9 MB)
+wrote experiments/nucleus/kc_sweep/kc7/animation.gif (2.2 MB)
+wrote experiments/nucleus/kc_sweep/kc10_drag5/animation.gif (2.1 MB)
+wrote experiments/nucleus/kc_sweep/kc30/animation.gif (2.1 MB)
+wrote experiments/nucleus/kc_sweep/kc10/animation.gif (2.2 MB)
+wrote experiments/nucleus/kc_sweep/kc10_soft/animation.gif (2.2 MB)
+wrote experiments/nucleus/kc_sweep/kc5/animation.gif (2.2 MB)
+Animation.save using <class 'matplotlib.animation.PillowWriter'>
+wrote /home/sdcar/FEniCS/experiments/nucleus/kc_sweep/animation_all.gif (3.2 MB)
+PIPELINE DONE

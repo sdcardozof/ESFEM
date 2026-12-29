@@ -1,0 +1,10 @@
+16:00:21 8 runs to do, 6 in parallel
+16:00:25 kc0          exit=0  4 s
+16:00:26 kc1          exit=0  5 s
+16:00:27 kc3          exit=0  6 s
+16:04:24 kc10         exit=0  243 s
+16:04:32 kc30         exit=0  251 s
+16:04:32 kc100        exit=0  245 s
+16:04:32 kc10_soft    exit=0  246 s
+16:04:32 kc10_drag5   exit=0  243 s
+16:04:32 study done

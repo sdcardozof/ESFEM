@@ -36,6 +36,8 @@ def load_dat(path: str) -> np.ndarray:
     rows = []
     with open(path) as fh:
         for line in fh:
+            if line.startswith("#"):
+                continue
             parts = line.split()
             try:
                 rows.append([float(x) for x in parts])
@@ -93,6 +95,8 @@ def turn_events(t: np.ndarray, h: np.ndarray, t_skip: float = 1.0) -> np.ndarray
     from scipy.signal import find_peaks
     m = t > t_skip
     tt, hh = t[m], h[m]
+    if len(tt) < 100:
+        return np.array([])
     depth = np.median(hh) - hh.min()
     dt = np.median(np.diff(tt))
     idx, _ = find_peaks(-hh, distance=int(2.0 / dt), prominence=0.5 * depth)
