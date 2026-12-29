@@ -116,6 +116,9 @@ kb_N      = P.kb_N         # nucleus bending
 omega_N   = P.omega_N      # nucleus drag relative to membrane (ω = 1)
 L0        = R - r_N        # spring rest length
 stop_on_contact = getattr(P, "stop_on_contact", True)
+# Stop when the membrane centroid gets this close to the signal source (only if eta_s > 0):
+# se ∝ 1/Hx² is singular at the source.
+source_reach = getattr(P, "source_reach", 1.5)
 
 os.makedirs(output_dir, exist_ok=True)
 os.makedirs(os.path.join(output_dir, "snapshots"), exist_ok=True)
@@ -426,7 +429,8 @@ def write_output(t: float, s: np.ndarray) -> None:
     a1_nodes.interpolate(u.sub(0))
     np.savez(os.path.join(output_dir, "snapshots", f"snap_{snap_id:05d}.npz"),
              t=t, X=membrane.xy, Y=nucleus.xy, a1=a1_nodes.x.array, stretch=s,
-             loop_M=membrane.loop_nodes(), loop_N=nucleus.loop_nodes(), pair=pair)
+             loop_M=membrane.loop_nodes(), loop_N=nucleus.loop_nodes(), pair=pair,
+             source=np.asarray(signal_source, dtype=float), eta_s=eta_s)
     snap_id += 1
 
 
@@ -486,6 +490,9 @@ for step in range(1, max_steps + 1):
     A = membrane.area_centroid()[0]
     if not (area_min < A < area_max):
         stop = f"membrane area {A:.3e} out of bounds at t={t:.4f}"
+        break
+    if eta_s > 0 and np.hypot(*(membrane.area_centroid()[1] - np.asarray(signal_source))) < source_reach:
+        stop = f"reached the signal source at t={t:.4f}"
         break
     if stop_on_contact and not inside:
         stop = f"nucleus left the membrane at t={t:.4f}"

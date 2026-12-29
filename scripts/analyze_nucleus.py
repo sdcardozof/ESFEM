@@ -36,7 +36,7 @@ def smooth_velocity(t: np.ndarray, c: np.ndarray, window: float = 0.5) -> np.nda
     return v
 
 
-def analyze_run(run: str, d: str, T: float) -> dict:
+def analyze_run(run: str, d: str, T: float, source=None) -> dict:
     N = load_dat(os.path.join(d, "Nucleus.dat"))
     A = load_dat(os.path.join(d, "Area.dat"))
     M = load_dat(os.path.join(d, "Mesh.dat"))
@@ -58,6 +58,11 @@ def analyze_run(run: str, d: str, T: float) -> dict:
     late = t > 2.0
     path = float(np.sum(np.linalg.norm(np.diff(cM, axis=0), axis=1)))
     net = float(np.linalg.norm(cM[-1] - cM[0]))
+    if source is not None:
+        sdir = np.asarray(source, float) / np.linalg.norm(source)
+        ci = float((cM[-1] - cM[0]) @ sdir / path) if path > 0 else float("nan")
+    else:
+        ci = float("nan")
     turns = turn_events(M[:, 0], M[:, 3])
     cen = np.column_stack([t, cM])[:: max(1, len(t) // 400)]
     ang = turn_angles(cen, turns)
@@ -69,7 +74,7 @@ def analyze_run(run: str, d: str, T: float) -> dict:
         area_err=float(np.max(np.abs(A[:, 1] - A[0, 1])) / A[0, 1]),
         areaN_err=float(np.max(np.abs(N[:, 1] - N[0, 1])) / N[0, 1]),
         speed=float(np.nanmean(speed[late])) if late.any() else float("nan"),
-        net=net, path=path, persistence=net / path if path > 0 else float("nan"),
+        net=net, path=path, ci=ci, persistence=net / path if path > 0 else float("nan"),
         offset=float(np.mean(np.linalg.norm(off[late], axis=1))) if late.any() else float("nan"),
         lag=float(np.nanmean(lag[late])) if late.any() else float("nan"),
         stretch_max=float(N[:, 9].max()), stretch_min=float(N[:, 8].min()),
@@ -97,13 +102,14 @@ def main() -> None:
         if not os.path.exists(os.path.join(d, "Nucleus.dat")):
             log.info("skip %s (no output)", run)
             continue
-        r = analyze_run(run, d, T)
+        merged = {**cfg.get("overrides", {}), **vals}
+        r = analyze_run(run, d, T, merged.get("signal_source") if merged.get("eta_s", 0) > 0 else None)
         r["label"] = ", ".join(f"{k}={v:g}" for k, v in vals.items())
         res.append(r)
         log.info("%-11s %s t_end=%.2f", run, "OK  " if r["completed"] else "STOP", r["t_end"])
 
     cols = ["run", "label", "completed", "t_end", "area_err", "areaN_err", "speed", "net",
-            "path", "persistence", "offset", "lag", "stretch_min", "stretch_max", "gap_min",
+            "path", "persistence", "ci", "offset", "lag", "stretch_min", "stretch_max", "gap_min",
             "H_max", "HN_max", "hN_ratio", "n_turns", "period", "turn_angle", "zigzag", "stop"]
     with open(os.path.join(study_dir, "summary.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
@@ -116,20 +122,21 @@ def main() -> None:
 
     lines = [f"# {cfg['study_name']}: summary", "",
              f"Script `{cfg['script']}`, base `{cfg['base_params']}`, T = {T:g}.", "",
-             "| Run | params | Result | A err | A_N err | speed | net disp. | persistence "
+             "| Run | params | Result | A err | A_N err | speed | net disp. | persistence | chemotactic index "
              "| nucleus lag | stretch [min, max] | min gap | max\\|H\\| | turns | period | mean \\|turn\\| | zigzag |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in res:
         res_s = "completed" if r["completed"] else f"stopped t={r['t_end']:.2f}"
         lines.append(
             f"| {r['run']} | {r['label']} | {res_s} | {r['area_err']:.0e} | {r['areaN_err']:.0e} "
-            f"| {f(r['speed'], '.2f')} | {r['net']:.1f} | {f(r['persistence'], '.2f')} "
+            f"| {f(r['speed'], '.2f')} | {r['net']:.1f} | {f(r['persistence'], '.2f')} | {f(r['ci'], '+.2f')} "
             f"| {f(r['lag'], '.3f')} | [{r['stretch_min']:+.2f}, {r['stretch_max']:+.2f}] "
             f"| {r['gap_min']:.3f} | {r['H_max']:.2f} | {r['n_turns']} | {f(r['period'], '.2f')} "
             f"| {f(r['turn_angle'], '.0f')}° | {f(r['zigzag'], '.2f')} |")
     lines += ["", "speed = mean membrane-centroid speed for t > 2; nucleus lag = mean distance "
               "of the nucleus centroid behind the membrane centroid along the direction of "
-              "motion (t > 2); stretch = spring length − rest length; min gap = smallest "
+              "motion (t > 2); chemotactic index = displacement toward the source / path length "
+              "(+1 = straight to the source, only for runs with a signal); stretch = spring length − rest length; min gap = smallest "
               "membrane–nucleus node distance; turns/period/zigzag as in the ks/kb study.", ""]
     stopped = [r for r in res if not r["completed"]]
     if stopped:

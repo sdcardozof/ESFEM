@@ -44,7 +44,8 @@ def load_snaps(run_dir: str) -> list[dict]:
             nuc=d["Y"][ln],
             spokes=np.stack([d["X"][::SPOKE_EVERY], d["Y"][inv][::SPOKE_EVERY]], axis=1),
             stretch=d["stretch"][::SPOKE_EVERY],
-            cM=d["X"][lm].mean(axis=0), cN=d["Y"][ln].mean(axis=0)))
+            cM=d["X"][lm].mean(axis=0), cN=d["Y"][ln].mean(axis=0),
+            source=d["source"] if "source" in d and float(d["eta_s"]) > 0 else None))
     return snaps
 
 
@@ -67,8 +68,11 @@ class Panel:
         self.cM = np.array([s["cM"] for s in snaps])
         self.cN = np.array([s["cN"] for s in snaps])
         ax.set_aspect("equal")
+        src = snaps[0]["source"]
+        if src is not None:
+            ax.plot(*src, marker="*", ms=14, color="gold", mec="k", zorder=5)
         if follow is None:
-            allp = np.vstack([s["mem"] for s in snaps])
+            allp = np.vstack([s["mem"] for s in snaps] + ([src[None, :]] if src is not None else []))
             c = 0.5 * (allp.min(axis=0) + allp.max(axis=0))
             half = 0.5 * np.ptp(allp, axis=0).max() + 1.0
             ax.set_xlim(c[0] - half, c[0] + half)

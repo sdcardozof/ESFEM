@@ -1,0 +1,29 @@
+# Meinhardt RDS parameter sets from Hernández-Aristizábal (2021), Ch. 3 (docs/meinhardt_model.md),
+# on the cell with an elastic nucleus (Meinhardt_nucleus.py, k_c = 10 from the kc_sweep).
+#
+# Only Exp 8 and Exp 17 variable parameters are available in docs/meinhardt_model.md:
+#   Exp 17 (spontaneous): k2 = 0.005,  s1 = 0.005, d1 = 1,  d3 = 2
+#   Exp 8  (chemotactic): k2 = 0.0025, s1 = 0.005, d1 = 10, d3 = 20
+# Thesis signal/noise strengths (Table 3.2): eta_s = 0.02, eta_n = 0.01.
+# Signal source position is not given in the summary: placed at (6, 0), opposite to the
+# direction the Exp 17 cell takes spontaneously (−x), so chemotaxis must reverse it.
+# Runs stop if the cell centroid gets within 1.5 of the source (se ∝ 1/Hx² is singular there).
+
+study_name: meinhardt_params
+script: Meinhardt_nucleus.py
+base_params: params_nucleus
+max_parallel: 6
+overrides:
+  max_steps: 25000
+  impresion: 250
+  k_c: 10.0
+  signal_source: [6.0, 0.0]
+runs:
+  exp17:        {}
+  exp17_seed1:  {ic_seed: 1}
+  exp17_seed2:  {ic_seed: 2}
+  exp17_noise:  {eta_n: 0.01}
+  exp17_chemo:  {eta_s: 0.02, eta_n: 0.01}
+  exp8_spont:   {k2: 0.0025, d1: 10.0, d3: 20.0}
+  exp8_noise:   {k2: 0.0025, d1: 10.0, d3: 20.0, eta_n: 0.01}
+  exp8_chemo:   {k2: 0.0025, d1: 10.0, d3: 20.0, eta_s: 0.02, eta_n: 0.01}
