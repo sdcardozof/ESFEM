@@ -1,0 +1,13 @@
+15:38:17 11 runs to do, 6 in parallel
+15:46:30 ks05_kb3     exit=0  493 s
+15:46:30 ks10_kb3     exit=0  407 s
+15:46:30 ks20_kb3     exit=0  233 s
+15:46:30 ks40_kb3     exit=0  228 s
+15:46:30 ks80_kb3     exit=0  231 s
+15:46:30 ks20_kb0.3   exit=0  232 s
+15:46:30 ks20_kb1     exit=0  259 s
+15:47:33 ks20_kb10    exit=0  326 s
+15:49:25 ks20_kb30    exit=0  436 s
+15:49:25 ks05_kb0.3   exit=0  392 s
+15:49:25 ks80_kb30    exit=0  209 s
+15:49:25 study done

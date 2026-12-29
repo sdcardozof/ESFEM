@@ -21,3 +21,7 @@ __pycache__/
 
 # Archived copy of the project skeleton
 cell-motility-esfem.zip
+
+# Parameter-study run outputs and generated params (keep config, summary, findings, plots)
+experiments/parameter_studies/*/*/
+*.gif
