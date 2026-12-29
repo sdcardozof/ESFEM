@@ -372,8 +372,8 @@ nearly symmetrically on the cell's back, then the cell makes a wide turn.
 \item These times are shorter than the $\approx135$ of the thesis. One possible reason is that the
 thesis used a fixed source, which weakens as the cell travels.
 \end{itemize}
-\noindent The \code{switch90} run was first stopped by the roundoff bug at $t=90$ (it was already
-re-oriented by then). It was rerun to $T=100$ after the fix.
+\noindent The \code{switch90} run was first stopped by the roundoff bug at $t=90$. It was rerun to
+$T=100$ after the fix and gives the same re-orientation time (7.4).
 \begin{figure}[H]\centering
 \includegraphics[width=0.85\textwidth]{figs/reo_mis.png}\\
 \includegraphics[width=0.95\textwidth]{figs/reo_paths.png}
@@ -433,21 +433,42 @@ iterations per window, Courant number 0.54, and the cell area conserved exactly.
 drag, the accelerating flow adds a pressure-gradient (added-mass) force
 $\rho V_{\text{cell}}(1+C_a)\,dU/dt \approx 2\pi$.
 \item The cell drifts slowly downstream ($0.11$ by $t=1$), as expected for $\omega=20$.
-\item The full $T=20$ run (vortex shedding) has been launched; results will be in
-\code{cell-fenicsx/output/passive/}.
+\item \textbf{Full run to $T=20$: completed} (both participants exit cleanly, about 4.2 coupling
+iterations per window, 21~minutes of wall time). Results in \code{cell-fenicsx/output/passive/},
+animation in \code{animation.gif}.
+\end{itemize}
+\textbf{Results of the $T=20$ run} (Fig.~\ref{fig:fsi}).
+\begin{itemize}
+\item The drag settles at $F_x\approx2.3$, i.e.\ $C_d\approx2.3$, which is above the 1.4 of an
+isolated cylinder at $\mathrm{Re}=100$ because of the 25\% channel blockage.
+\item The cell is \textbf{flattened by the flow}: max$|H|$ rises from 1.0 to 1.47, giving an oval
+elongated across the flow. The area stays exactly constant, and $\lambda$ adjusts to 0.61.
+\item The cell drifts downstream at a constant speed of $0.025$. This is the same order as the
+rigid-translation estimate $v=F/(\pi\omega R)=2.3/(20\pi)=0.037$; the flattened shape and the
+discarded tangential traction change the prefactor.
+\item \textbf{No vortex shedding yet}: the lift stays at about 0 and the wake is a long symmetric
+recirculation. The set-up is perfectly symmetric (mesh, inflow, cell), so the instability has
+nothing to grow from. A small asymmetric perturbation, or a longer run, is needed to trigger
+shedding.
 \end{itemize}
 
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{figs/fsi_last.png}
+\caption{FSI at $t=20$: vorticity around the flattened cell, and the history of drag, lift and
+max$|H|$.}\label{fig:fsi}
+\end{figure}
 \textbf{How to run:}
 \begin{lstlisting}
 cd experiments/fsi_precice/cell_channel
 fluid-openfoam/make_case.sh     # mesh (once)
 ./clean.sh && ./run_all.sh      # fluid + cell, logs in */log.*
+python3 ../../../scripts/animate_fsi.py .   # animation.gif, forces.png
 \end{lstlisting}
 
 %=====================================================================
 \section{Open issues and next steps}\label{sec:next}
 \begin{enumerate}
-\item \textbf{FSI:} validate the implicit coupling and run the Re = 100 case. Then use the active
+\item \textbf{FSI:} trigger vortex shedding (asymmetric perturbation, longer run). Then use the active
 (Meinhardt) cell to study migration under flow (rheotaxis), and remeshing for large displacements.
 \item \textbf{Exp 8 with a fixed source} at large distance, to compare directly with the thesis's
 135-time-unit re-orientation.
