@@ -634,6 +634,56 @@ filea2.write(f"{t}\t{a2_scalar}\n")
 stop_criteria = "successful simulation"
 
 
+# ---------------------------------------------------------------------------
+# Geometry-problem forms, matrix, solver and work vectors — built ONCE.
+# The forms reference mesh geometry and coefficient Functions (Hh0, Xh0, u0)
+# that are updated in place each step, so re-assembly picks up new values.
+# Creating them inside the loop leaked ~0.8 MB/step (PETSc objects and
+# compiled forms were never freed), exhausting RAM after ~10k steps.
+# ---------------------------------------------------------------------------
+
+# Bilinear form — lambda-free
+ax = (
+      inner(Xh / k, phi * n_oriented) * dx
+    + ks * inner(Hh, phi) * dx
+    + kb * inner(grad(Hh), grad(phi)) * dx
+    - 0.5 * kb * Hh0**2 * Hh * phi * dx
+    + inner(Hh * n_oriented, Xi) * dx
+    - inner(grad(Xh), grad(Xi)) * dx
+)
+
+# f_h: protrusion + time term (no lambda)
+Lx_f = (
+      dot(Xh0 / k, phi * n_oriented) * dx
+    + kp_val * u10 * phi * dx
+)
+# b_h: the coefficient vector for lambda (integral of scalar test fn)
+Lx_b = phi * dx
+
+bilinear_form = form(ax)
+linear_form_f = form(Lx_f)
+linear_form_b = form(Lx_b)
+
+Ax = assemble_matrix(bilinear_form)
+Ax.assemble()
+solverx = PETSc.KSP().create(mesh.comm)   # type: ignore
+solverx.setOperators(Ax)
+solverx.setType(PETSc.KSP.Type.PREONLY)
+solverx.getPC().setType(PETSc.PC.Type.LU)
+
+X_f = Function(MEx)
+X_b = Function(MEx)
+b_f = create_vector(extract_function_spaces(linear_form_f))
+b_b = create_vector(extract_function_spaces(linear_form_b))
+X_f_geom_tmp = Function(V_geom)
+X_b_geom_tmp = Function(V_geom)
+
+length_form  = form(Constant(mesh, 1.0) * dx)   # membrane length |Γ(t)|
+a1_int_form  = form(u1 * dx)                    # ∫ a1 over Γ(t)
+
+
+
+
 # ===========================================================================
 # Time-stepping loop
 # ===========================================================================
@@ -644,7 +694,7 @@ while t < T:
     # ------------------------------------------------------------------
     # Update membrane length and se field for this step
     # ------------------------------------------------------------------
-    mem_size = assemble_scalar(form(Constant(mesh, 1.0) * dx))
+    mem_size = assemble_scalar(length_form)
     update_se(mem_size, _rng_global)
 
     # ------------------------------------------------------------------
@@ -661,51 +711,25 @@ while t < T:
     #   5. Reconstruct X = X_f + λ·X_b.
     # ------------------------------------------------------------------
 
-    # Bilinear form — lambda-free
-    ax = (
-          inner(Xh / k, phi * n_oriented) * dx
-        + ks * inner(Hh, phi) * dx
-        + kb * inner(grad(Hh), grad(phi)) * dx
-        - 0.5 * kb * Hh0**2 * Hh * phi * dx
-        + inner(Hh * n_oriented, Xi) * dx
-        - inner(grad(Xh), grad(Xi)) * dx
-    )
-
-    # f_h: protrusion + time term (no lambda)
-    Lx_f = (
-          dot(Xh0 / k, phi * n_oriented) * dx
-        + kp_val * u10 * phi * dx
-    )
-    # b_h: the coefficient vector for lambda (integral of scalar test fn)
-    Lx_b = phi * dx
-
-    bilinear_form = form(ax)
-    linear_form_f = form(Lx_f)
-    linear_form_b = form(Lx_b)
-
-    # Assemble matrix and factorise ONCE
-    Ax = assemble_matrix(bilinear_form)
+    # Re-assemble the matrix in place; PETSc re-factorises because the
+    # matrix state changed.
+    Ax.zeroEntries()
+    assemble_matrix(Ax, bilinear_form)
     Ax.assemble()
-    solverx = PETSc.KSP().create(mesh.comm)   # type: ignore
     solverx.setOperators(Ax)
-    solverx.setType(PETSc.KSP.Type.PREONLY)
-    solverx.getPC().setType(PETSc.PC.Type.LU)
 
     # Solve twice with the same factorisation
-    X_f = Function(MEx)
-    X_b = Function(MEx)
-
-    b_f = create_vector(extract_function_spaces(linear_form_f))
+    with b_f.localForm() as loc:
+        loc.set(0.0)
     assemble_vector(b_f, linear_form_f)
     solverx.solve(b_f, X_f.x.petsc_vec)
 
-    b_b = create_vector(extract_function_spaces(linear_form_b))
+    with b_b.localForm() as loc:
+        loc.set(0.0)
     assemble_vector(b_b, linear_form_b)
     solverx.solve(b_b, X_b.x.petsc_vec)
 
     # Extract position arrays for Newton trial-area computation (no mesh update yet)
-    X_f_geom_tmp = Function(V_geom)
-    X_b_geom_tmp = Function(V_geom)
     X_f_geom_tmp.interpolate(X_f.sub(0))
     X_b_geom_tmp.interpolate(X_b.sub(0))
     _Xf_arr = X_f_geom_tmp.x.array.copy()
@@ -776,7 +800,7 @@ while t < T:
     # Update a2 (global inhibitor ODE) — Forward Euler with new â1
     # a2^{m+1} = (a2^m + γ·τ·r2·â1^{m+1}) / (1 + γ·τ·r2)
     # ------------------------------------------------------------------
-    a1_mean   = domain_average(mesh, u1)
+    a1_mean   = assemble_scalar(a1_int_form) / assemble_scalar(length_form)
     coeff     = gamma * dt * r2
     a2_scalar = (a2_scalar + coeff * a1_mean) / (1.0 + coeff)
     a2_const.value = np.array(a2_scalar, dtype=PETSc.ScalarType)
