@@ -69,10 +69,12 @@ class Panel:
         self.cN = np.array([s["cN"] for s in snaps])
         ax.set_aspect("equal")
         src = snaps[0]["source"]
+        self.star = None
         if src is not None:
-            ax.plot(*src, marker="*", ms=14, color="gold", mec="k", zorder=5)
+            (self.star,) = ax.plot(*src, marker="*", ms=14, color="gold", mec="k", zorder=5)
         if follow is None:
-            allp = np.vstack([s["mem"] for s in snaps] + ([src[None, :]] if src is not None else []))
+            srcs = [s["source"][None, :] for s in snaps if s["source"] is not None]
+            allp = np.vstack([s["mem"] for s in snaps] + srcs)
             c = 0.5 * (allp.min(axis=0) + allp.max(axis=0))
             half = 0.5 * np.ptp(allp, axis=0).max() + 1.0
             ax.set_xlim(c[0] - half, c[0] + half)
@@ -88,6 +90,8 @@ class Panel:
         self.nuc.set_xy(s["nuc"])
         self.trM.set_data(self.cM[: i + 1, 0], self.cM[: i + 1, 1])
         self.trN.set_data(self.cN[: i + 1, 0], self.cN[: i + 1, 1])
+        if self.star is not None and s["source"] is not None:
+            self.star.set_data([s["source"][0]], [s["source"][1]])
         if self.follow is not None:
             c = self.cM[i]
             self.ax.set_xlim(c[0] - self.follow, c[0] + self.follow)

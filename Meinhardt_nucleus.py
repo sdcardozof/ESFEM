@@ -119,6 +119,17 @@ stop_on_contact = getattr(P, "stop_on_contact", True)
 # Stop when the membrane centroid gets this close to the signal source (only if eta_s > 0):
 # se ∝ 1/Hx² is singular at the source.
 source_reach = getattr(P, "source_reach", 1.5)
+# Signal source mode:
+#   "fixed"    — source at the fixed point signal_source (default)
+#   "relative" — source at distance signal_distance from the membrane centroid in direction
+#                signal_angle (degrees); at t >= switch_time the direction becomes
+#                switch_angle. Keeps the stimulus strength constant while the cell travels
+#                far (re-orientation experiments).
+signal_mode     = getattr(P, "signal_mode", "fixed")
+signal_distance = getattr(P, "signal_distance", 6.0)
+signal_angle    = getattr(P, "signal_angle", 0.0)
+switch_time     = getattr(P, "switch_time", None)
+switch_angle    = getattr(P, "switch_angle", None)
 
 os.makedirs(output_dir, exist_ok=True)
 os.makedirs(os.path.join(output_dir, "snapshots"), exist_ok=True)
@@ -220,6 +231,9 @@ class Curve:
         self.dofs_ordered = order_elements(msh.geometry.dofmap)
         self.A_T, _ = shoelace(self.dofs_ordered, x[:, :2])
         self.weights_form = form(ufl.TestFunction(self.Q) * dxm)
+        # Pre-allocated: petsc assemble_vector(form) without a target allocates a new PETSc
+        # Vec on every call that is never freed (~10 KB/call -> OOM in long runs).
+        self.bw = create_vector(extract_function_spaces(self.weights_form))
         self.length_form = form(Constant(msh, 1.0) * dxm)
 
     # -- geometry queries ---------------------------------------------------
@@ -232,8 +246,10 @@ class Curve:
 
     def lumped_weights(self) -> np.ndarray:
         """∫ φ_i ds for every node i (node order = geometry order)."""
-        w = assemble_vector(self.weights_form)
-        return w.array.copy()
+        with self.bw.localForm() as loc:
+            loc.set(0.0)
+        assemble_vector(self.bw, self.weights_form)
+        return self.bw.array.copy()
 
     def loop_nodes(self) -> np.ndarray:
         return self.dofs_ordered[:, [0, 2]].ravel()
@@ -332,18 +348,40 @@ se_func = Function(membrane.Q, name="se")
 _rng_global = np.random.default_rng(ic_seed + 1)
 
 
+current_source = np.asarray(signal_source, dtype=float)
+
+
+def signal_direction(t: float) -> float:
+    """Direction of the signal (degrees) in "relative" mode at time t."""
+    if switch_time is not None and switch_angle is not None and t >= switch_time:
+        return float(switch_angle)
+    return float(signal_angle)
+
+
+def update_source(t: float) -> None:
+    """Position the signal source for time t (moves with the cell in "relative" mode)."""
+    global current_source
+    if signal_mode == "relative":
+        th = np.radians(signal_direction(t))
+        c = membrane.area_centroid()[1]
+        current_source = c + signal_distance * np.array([np.cos(th), np.sin(th)])
+    else:
+        current_source = np.asarray(signal_source, dtype=float)
+
+
 def update_se(membrane_length: float) -> None:
     """Signalling parameter se (Eq. 3.10); se = r1 for spontaneous migration."""
     if eta_s == 0.0 and eta_n == 0.0:
         se_func.x.array[:] = r1
     else:
         c = membrane.Q.tabulate_dof_coordinates()
-        Hx2 = (c[:, 0] - signal_source[0])**2 + (c[:, 1] - signal_source[1])**2 + 1e-14
+        Hx2 = (c[:, 0] - current_source[0])**2 + (c[:, 1] - current_source[1])**2 + 1e-14
         noise = 1.0 + eta_n * _rng_global.uniform(-1.0, 1.0, size=Hx2.shape) if eta_n else 1.0
         se_func.x.array[:] = r1 * (1.0 + eta_s * membrane_length / Hx2) * noise
     se_func.x.scatter_forward()
 
 
+update_source(0.0)
 update_se(assemble_scalar(membrane.length_form))
 
 F = (((u1 - u10) / dt) * q * dxM
@@ -409,7 +447,8 @@ a1_nodes = Function(membrane.Q)
 vtk_m = VTKFile(MPI.COMM_WORLD, os.path.join(output_dir, "fields.pvd"), "w")
 vtk_n = VTKFile(MPI.COMM_WORLD, os.path.join(output_dir, "nucleus.pvd"), "w")
 files = {k: open(os.path.join(output_dir, f"{k}.dat"), "w")
-         for k in ("Area", "Lamb", "a2", "Mesh", "Nucleus")}
+         for k in ("Area", "Lamb", "a2", "Mesh", "Nucleus", "Signal")}
+files["Signal"].write("# t source_x source_y direction_deg\n")
 files["Nucleus"].write("# t A_N lambda_N xM yM xN yN stretch_mean stretch_min "
                        "stretch_max gap_min hN_ratio maxH_N\n")
 snap_id = 0
@@ -430,7 +469,7 @@ def write_output(t: float, s: np.ndarray) -> None:
     np.savez(os.path.join(output_dir, "snapshots", f"snap_{snap_id:05d}.npz"),
              t=t, X=membrane.xy, Y=nucleus.xy, a1=a1_nodes.x.array, stretch=s,
              loop_M=membrane.loop_nodes(), loop_N=nucleus.loop_nodes(), pair=pair,
-             source=np.asarray(signal_source, dtype=float), eta_s=eta_s)
+             source=current_source, eta_s=eta_s)
     snap_id += 1
 
 
@@ -468,6 +507,7 @@ print(f"membrane A0 = {membrane.A_T:.6f}, nucleus A0 = {nucleus.A_T:.6f}, "
 
 for step in range(1, max_steps + 1):
     t = step * dt
+    update_source(t)
     update_se(assemble_scalar(membrane.length_form))
     s = spring_forces()
     lam = membrane.step(lam)
@@ -491,7 +531,9 @@ for step in range(1, max_steps + 1):
     if not (area_min < A < area_max):
         stop = f"membrane area {A:.3e} out of bounds at t={t:.4f}"
         break
-    if eta_s > 0 and np.hypot(*(membrane.area_centroid()[1] - np.asarray(signal_source))) < source_reach:
+    files["Signal"].write(f"{t}\t{current_source[0]}\t{current_source[1]}\t{signal_direction(t)}\n")
+    if (eta_s > 0 and signal_mode == "fixed"
+            and np.hypot(*(membrane.area_centroid()[1] - current_source)) < source_reach):
         stop = f"reached the signal source at t={t:.4f}"
         break
     if stop_on_contact and not inside:

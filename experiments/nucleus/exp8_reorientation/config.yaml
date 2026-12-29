@@ -1,0 +1,33 @@
+# Exp 8 re-orientation test (Hernández-Aristizábal 2021: "adaptation when the signal source
+# changes", ~135 t.u. from t = 15 to t ≈ 150), on the cell with a nucleus (k_c = 10).
+#
+# The Exp 8 cell moves at v ≈ 4.5, i.e. ~675 units in 150 t.u., so a source fixed in space
+# would fade (se ∝ 1/Hx²). Instead the source is kept at distance 6 from the cell centroid
+# in a prescribed direction ("relative" mode): constant stimulus strength, only its
+# direction changes. Phase 1 (t < 15): signal from 0° (+x). At t = 15 it switches.
+# Re-orientation time = time after the switch until the heading stays within 30° of the
+# new direction (scripts/analyze_reorientation.py).
+#
+# eta_s = 0.02 is the thesis value; at distance 6 it modulates se by only ~0.3 % across the
+# cell, so a 10× stronger signal is included for the hardest (180°) case.
+
+study_name: exp8_reorientation
+script: Meinhardt_nucleus.py
+base_params: params_nucleus
+max_parallel: 4
+overrides:
+  max_steps: 150000          # T = 150
+  impresion: 1000            # frame every t = 1 (151 frames)
+  k_c: 10.0
+  k2: 0.0025
+  d1: 10.0
+  d3: 20.0
+  eta_n: 0.01
+  signal_mode: relative
+  signal_distance: 6.0
+  signal_angle: 0.0
+runs:
+  no_switch:        {eta_s: 0.02}
+  switch90:         {eta_s: 0.02, switch_time: 15.0, switch_angle: 90.0}
+  switch180:        {eta_s: 0.02, switch_time: 15.0, switch_angle: 180.0}
+  switch180_strong: {eta_s: 0.2,  switch_time: 15.0, switch_angle: 180.0}
