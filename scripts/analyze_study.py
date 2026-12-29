@@ -99,7 +99,8 @@ def turn_events(t: np.ndarray, h: np.ndarray, t_skip: float = 1.0) -> np.ndarray
         return np.array([])
     depth = np.median(hh) - hh.min()
     dt = np.median(np.diff(tt))
-    idx, _ = find_peaks(-hh, distance=int(2.0 / dt), prominence=0.5 * depth)
+    # absolute floor: ignore curvature wiggles (e.g. from noise) on a cell that does not turn
+    idx, _ = find_peaks(-hh, distance=int(2.0 / dt), prominence=max(0.5 * depth, 0.01))
     return tt[idx]
 
 
