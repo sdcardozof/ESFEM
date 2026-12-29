@@ -323,7 +323,8 @@ cell_markers = mesh_data.cell_tags
 mesh = mesh_data.mesh
 
 # Save the initial mesh for inspection
-with XDMFFile(MPI.COMM_WORLD, "circle.xdmf", "w") as xdmf:
+os.makedirs(output_dir, exist_ok=True)
+with XDMFFile(MPI.COMM_WORLD, os.path.join(output_dir, "circle.xdmf"), "w") as xdmf:
     xdmf.write_mesh(mesh)
     xdmf.write_meshtags(cell_markers, mesh.geometry)
 
@@ -605,7 +606,8 @@ vtk.write_function([u1_out, u3_out, H_out], t)
 fileA    = open(os.path.join(save_path, 'Area.dat'),  'w')
 filelamb = open(os.path.join(save_path, 'Lamb.dat'),  'w')
 filea2   = open(os.path.join(save_path, 'a2.dat'),    'w')
-fileL2   = open('L2.dat', 'w')
+fileL2   = open(os.path.join(save_path, 'L2.dat'),    'w')
+fileMesh = open(os.path.join(save_path, 'Mesh.dat'),  'w')   # t  h_min  h_max  max|H|
 
 
 # ===========================================================================
@@ -630,6 +632,17 @@ L2_array   = []
 fileA.write(f"{t}\t{A_n}\n")
 filelamb.write(f"{t}\t{lambda_n}\n")
 filea2.write(f"{t}\t{a2_scalar}\n")
+
+
+def element_lengths(xy: np.ndarray) -> np.ndarray:
+    """Length of each P2 element as the polyline v0 → mid → v1 (dofmap is [v0, v1, mid])."""
+    d = mesh.geometry.dofmap
+    return (np.linalg.norm(xy[d[:, 2]] - xy[d[:, 0]], axis=1)
+            + np.linalg.norm(xy[d[:, 1]] - xy[d[:, 2]], axis=1))
+
+
+_h = element_lengths(mesh.geometry.x[:, :2])
+fileMesh.write(f"{t}\t{_h.min()}\t{_h.max()}\t{np.max(np.abs(Hh0.x.array))}\n")
 
 stop_criteria = "successful simulation"
 
@@ -828,6 +841,8 @@ while t < T:
     fileA.write(f"{t}\t{A_n}\n")
     filelamb.write(f"{t}\t{lambda_n}\n")
     filea2.write(f"{t}\t{a2_scalar}\n")
+    _h = element_lengths(mesh.geometry.x[:, :2])
+    fileMesh.write(f"{t}\t{_h.min()}\t{_h.max()}\t{np.max(np.abs(Hh0.x.array))}\n")
 
     # ------------------------------------------------------------------
     # Check for degenerate areas
@@ -870,6 +885,7 @@ fileL2.close()
 fileA.close()
 filelamb.close()
 filea2.close()
+fileMesh.close()
 
 print(f"Final L2 norm: {l2_norm:.6e}")
 

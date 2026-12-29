@@ -1,0 +1,38 @@
+# Tension (ks) / bending (kb) sweep for Experiment 17 — Meinhardt 3V spontaneous migration.
+#
+# Baseline: params_meinhardt.py (Exp 17, Hernández-Aristizábal 2021 Table 3.2), ks = 20, kb = 3.
+#
+# Rationale
+#   On the near-circular cell, tension contributes ks·H ≈ ks to the normal velocity,
+#   while the protrusion force kp·a1 varies by ≈ kp·(a1_max − a1_min) ≈ 2·(6 − 0.5) ≈ 11
+#   around the membrane. The ratio kp·Δa1 / ks therefore controls how far the activator
+#   can deform the cell: ks = 5 → strongly deformed, ks = 80 → nearly rigid.
+#   Bending kb(Δ_Γ H − ½H³) damps curvature mode n roughly like kb·n², so low kb lets
+#   short-wavelength wrinkles grow (mesh-quality risk), high kb keeps the shape smooth.
+#   Note λ absorbs the mean of ks·H, so the area constraint stays satisfied for all ks.
+#
+# Design: one-at-a-time log sweeps around the baseline + two corner cases.
+#   ks ∈ {5, 10, 20, 40, 80}       (factor 2)   at kb = 3
+#   kb ∈ {0.3, 1, 3, 10, 30}       (half-decade) at ks = 20
+#   corners: soft (ks=5, kb=0.3), stiff (ks=80, kb=30)
+#
+# T = 25 covers ~5 turning cycles (baseline turning period ≈ 4.95).
+
+study_name: ks_kb_sweep
+base_params: params_meinhardt
+max_parallel: 6
+overrides:            # applied to every run
+  max_steps: 25000    # T = 25 with dt = 1e-3
+  impresion: 250      # VTK frame every t = 0.25
+runs:
+  ks05_kb3:   {ks: 5,  kb: 3}
+  ks10_kb3:   {ks: 10, kb: 3}
+  ks20_kb3:   {ks: 20, kb: 3}     # baseline
+  ks40_kb3:   {ks: 40, kb: 3}
+  ks80_kb3:   {ks: 80, kb: 3}
+  ks20_kb0.3: {ks: 20, kb: 0.3}
+  ks20_kb1:   {ks: 20, kb: 1}
+  ks20_kb10:  {ks: 20, kb: 10}
+  ks20_kb30:  {ks: 20, kb: 30}
+  ks05_kb0.3: {ks: 5,  kb: 0.3}   # soft corner
+  ks80_kb30:  {ks: 80, kb: 30}    # stiff corner
