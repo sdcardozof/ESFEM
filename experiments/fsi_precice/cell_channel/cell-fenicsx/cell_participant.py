@@ -57,6 +57,22 @@ omega, ks, kb = P.omega, P.ks, P.kb
 active = P.active
 kp = P.kp if active else 0.0
 fluid_scale = getattr(P, "fluid_scale", 1.0)
+# Co-moving frame: the fluid window follows the cell centroid. The cell sends only its
+# deformation (displacement relative to the centroid motion) and the far-field velocity
+# U_inf(t) - v_c(t) for the inlet/top/bottom patches. The frame is accelerating (a = dv_c/dt):
+# the fictitious body force -rho a corresponds to a pressure p' = -rho a·(x - c), which OpenFOAM
+# does not see (traction rho (a·(x - c)) ν, net force rho A a). It is neglected by default
+# (include_fk = False) and its magnitude is logged.
+comoving = getattr(P, "comoving", False)
+U0 = getattr(P, "U0", 1.0)                        # free-stream speed (lab frame)
+t_ramp = getattr(P, "t_ramp", 1.0)                # free stream ramps 0 -> U0 over [0, t_ramp]
+gust = getattr(P, "gust", None)                   # (Uy, t0, t1): transverse gust to break symmetry
+domain = getattr(P, "domain", (-6.0, 14.0, 4.0))  # xmin, xmax, H of the fluid window
+rho_f = getattr(P, "rho", 1.0)
+tau_v = getattr(P, "tau_v", 0.05)                 # smoothing time of the centroid velocity
+# Explicit Froude–Krylov correction: UNSTABLE in practice (acts like a negative mass that
+# OpenFOAM only compensates one window later) — keep off; its size is logged (column FK).
+include_fk = getattr(P, "include_fk", False)
 area_min, area_max = P.area_min, P.area_max
 impresion = P.impresion
 output_dir = P.output_dir
@@ -279,11 +295,33 @@ lam = P.lamb_0
 participant = precice.Participant("Cell", precice_config, 0, 1)
 xy0 = membrane.xy.copy()
 vertex_ids = participant.set_mesh_vertices("Cell-Mesh", xy0)
+c0 = shoelace(order_elements(msh.geometry.dofmap), xy0)[1]
+if comoving:
+    xmin, xmax, Hh = domain
+    sx = np.linspace(xmin, xmax, int((xmax - xmin) / 0.1) + 1)
+    sy = np.linspace(-Hh, Hh, int(2 * Hh / 0.1) + 1)
+    ff_xy = np.vstack([np.column_stack((np.full_like(sy, xmin), sy)),
+                       np.column_stack((sx, np.full_like(sx, Hh))),
+                       np.column_stack((sx, np.full_like(sx, -Hh)))])
+    ff_ids = participant.set_mesh_vertices("Farfield-Mesh", ff_xy)
+
+
+def free_stream(time: float) -> np.ndarray:
+    """Lab-frame free-stream velocity: ramp to U0, plus an optional transverse gust."""
+    u_inf = np.array([U0 * min(1.0, time / t_ramp) if t_ramp > 0 else U0, 0.0])
+    if gust is not None and gust[1] <= time <= gust[2]:
+        u_inf[1] = gust[0] * np.sin(np.pi * (time - gust[1]) / (gust[2] - gust[1]))**2
+    return u_inf
+
+
 if participant.requires_initial_data():
     participant.write_data("Cell-Mesh", "Displacement", vertex_ids, np.zeros_like(xy0))
+    if comoving:
+        participant.write_data("Farfield-Mesh", "Velocity", ff_ids,
+                               np.tile(free_stream(0.0), (len(ff_xy), 1)))
 participant.initialize()
-log.info("Cell-Mesh: %d nodes, A0 = %.6f, active = %s, ω = %g, ks = %g, kb = %g",
-         len(xy0), membrane.A_T, active, omega, ks, kb)
+log.info("Cell-Mesh: %d nodes, A0 = %.6f, active = %s, ω = %g, ks = %g, kb = %g, comoving = %s",
+         len(xy0), membrane.A_T, active, omega, ks, kb, comoving)
 
 
 # ===========================================================================
@@ -294,7 +332,7 @@ H_out = Function(membrane.Q, name="H")
 fn_out = Function(membrane.Q, name="fluid_normal_traction")
 vtk = VTKFile(MPI.COMM_WORLD, os.path.join(output_dir, "cell.pvd"), "w")
 dat = open(os.path.join(output_dir, "Cell.dat"), "w")
-dat.write("# t area lambda xc yc Fx Fy maxH h_ratio a2\n")
+dat.write("# t area lambda xc yc Fx Fy maxH h_ratio a2 vcx vcy Uinf_x Uinf_y FK\n")
 snap_id = 0
 
 
@@ -341,14 +379,16 @@ write_output(t, stress)
 
 def save_state() -> dict:
     st = dict(x=msh.geometry.x.copy(), X0=membrane.X0.x.array.copy(),
-              H0=membrane.H0.x.array.copy(), lam=lam, t=t, step=step)
+              H0=membrane.H0.x.array.copy(), lam=lam, t=t, step=step,
+              v_c=v_c.copy(), c_prev=c_prev.copy(), a_frame=a_frame.copy())
     if active:
         st.update(u=u.x.array.copy(), u0=u0.x.array.copy(), a2=a2_scalar)
     return st
 
 
 def load_state(st: dict) -> None:
-    global lam, t, step, a2_scalar
+    global lam, t, step, a2_scalar, v_c, c_prev, a_frame
+    v_c, c_prev, a_frame = st["v_c"].copy(), st["c_prev"].copy(), st["a_frame"].copy()
     msh.geometry.x[:] = st["x"]
     membrane.X0.x.array[:] = st["X0"]
     membrane.H0.x.array[:] = st["H0"]
@@ -362,13 +402,21 @@ def load_state(st: dict) -> None:
 
 checkpoint = None
 n_iter, n_windows = 0, 0
+v_c = np.zeros(2)            # smoothed centroid velocity
+a_frame = np.zeros(2)        # frame acceleration (explicit, from the previous sub-step)
+c_prev = c0.copy()
+FK_max = 0.0
 while participant.is_coupling_ongoing():
     if participant.requires_writing_checkpoint():      # start of a time window (implicit coupling)
         checkpoint = save_state()
     dt_step = min(dt, participant.get_max_time_step_size())
     tau.value = dt_step
     stress = participant.read_data("Cell-Mesh", "Stress", vertex_ids, dt_step)
-    membrane.f.x.array[:] = fluid_scale * stress.ravel()
+    f_tot = fluid_scale * stress
+    if comoving and include_fk:
+        c_cur = membrane.area_centroid()[1]
+        f_tot = f_tot + rho_f * ((membrane.xy - c_cur) @ a_frame)[:, None] * normals_at_nodes()
+    membrane.f.x.array[:] = f_tot.ravel()
 
     lam = membrane.step(lam)
     if active:
@@ -384,7 +432,19 @@ while participant.is_coupling_ongoing():
         a2_const.value = np.array(a2_scalar, dtype=PETSc.ScalarType)
         u0.x.array[:] = u.x.array
 
-    participant.write_data("Cell-Mesh", "Displacement", vertex_ids, membrane.xy - xy0)
+    c_now = membrane.area_centroid()[1]
+    v_old = v_c.copy()
+    v_c = v_c + (dt_step / max(tau_v, dt_step)) * ((c_now - c_prev) / dt_step - v_c)
+    c_prev = c_now
+    a_frame = (v_c - v_old) / dt_step
+    if comoving:
+        participant.write_data("Cell-Mesh", "Displacement", vertex_ids,
+                               membrane.xy - xy0 - (c_now - c0))
+        u_ff = free_stream(t + dt_step) - v_c
+        participant.write_data("Farfield-Mesh", "Velocity", ff_ids, np.tile(u_ff, (len(ff_xy), 1)))
+    else:
+        participant.write_data("Cell-Mesh", "Displacement", vertex_ids, membrane.xy - xy0)
+        u_ff = free_stream(t + dt_step)
     participant.advance(dt_step)
     t += dt_step
     step += 1
@@ -401,7 +461,8 @@ while participant.is_coupling_ongoing():
     hl = element_lengths(msh.geometry.dofmap, membrane.xy)
     dat.write(f"{t}\t{A}\t{lam}\t{cxy[0]}\t{cxy[1]}\t{Ftot[0]}\t{Ftot[1]}"
               f"\t{np.abs(membrane.H0.x.array).max()}\t{hl.max() / hl.min()}"
-              f"\t{a2_scalar if active else 0.0}\n")
+              f"\t{a2_scalar if active else 0.0}\t{v_c[0]}\t{v_c[1]}\t{u_ff[0]}\t{u_ff[1]}"
+              f"\t{rho_f * A * np.linalg.norm(a_frame)}\n")
     if not (area_min < A < area_max):
         stop = f"area {A:.3e} out of bounds at t={t:.4f}"
         break
