@@ -49,6 +49,10 @@ def metrics(t: np.ndarray, xy: np.ndarray, t0: float, T: float, dt_s: float = 0.
 
 def load_flow(d: str) -> tuple[np.ndarray, np.ndarray]:
     C = np.loadtxt(os.path.join(d, "cell", "output", "Cell.dat"), comments="#", ndmin=2)
+    # rows are written at every coupling iteration; checkpoint restores make t non-monotone.
+    # Keep only the last (converged) row of each time window.
+    _, idx = np.unique(np.round(C[::-1, 0], 9), return_index=True)
+    C = C[::-1][idx]
     return C[:, 0], C[:, 3:5]
 
 

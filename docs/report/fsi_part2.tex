@@ -75,8 +75,8 @@ flow ($\mathrm{Re}=100$) & $1.54\pm0.24$ & $0.66\pm0.21$ & $+0.71\pm0.75$ & $0.2
 
 \begin{itemize}
 \item \textbf{The flow slows the cell by 43\%} (from 2.69 to 1.54; the ranges do not overlap). The
-pressure on the protruding front resists the protrusion, even though the drag alone would push the
-cell downstream at about 0.7.
+fluid resists the protrusion: the pressure on the front and the drag both act against the membrane
+velocity.
 \item \textbf{Downstream bias.} Four of six cells end up downstream (net direction within
 $40^\circ$ of the flow). One moves across the flow and one (seed~42) upstream. Without flow the
 directions are random, and the mean $v_x$ is zero within its spread. With $n=6$ the difference in
@@ -92,4 +92,34 @@ seeds.
 $+x$ (right), $t\le15$.}
 \end{figure}
 
-LONG_RESULTS
+\subsection{Long run: active cell in flow to $T=50$}
+Seed~42, wide window, frame force in OpenFOAM, coupling window $0.004$ (12\,500 windows, about
+3.9\,h of wall time). The run is stable to the end: the area is conserved to machine precision,
+there are about 8.4 IQN-ILS iterations per window, and max$|H|\le1.32$.
+\begin{itemize}
+\item \textbf{Sustained upstream migration.} The cell moves against the flow for the whole run. Its
+net displacement is $(-18.0,+4.3)$ over $t\in[2,50]$, at a constant speed of $1.12$ (1.14, 1.11
+and 1.12 on $[2,15]$, $[15,30]$ and $[30,50]$). The mean velocity along the flow is $-0.37$, and the
+cell moves upstream 77\% of the time. The path meanders (persistence $0.34$), with lateral
+excursions of up to about 12.
+\item \textbf{Forces.} The mean drag is $\langle F_x\rangle = 5.3$. The cell still advances against
+it, so the protrusion force overcomes the drag. Each re-orientation of the front gives a sharp peak
+in $F_x$ and $F_y$ (up to about 15) and in max$|H|$.
+\item \textbf{Wake.} The protruding front, which here points upstream, sheds vortex pairs. Behind
+the cell there is an irregular vortex street that follows the meandering path. The street decays
+well before the outlet, and the wide window keeps the far-field patches free of spurious vorticity.
+\item \textbf{Interpretation (hypothesis, not yet tested).} Seed~42 is the one upstream case of
+the ensemble, and its front already pointed upstream at the end of the initial polarisation. In the
+other seeds the front pointed across the flow, and the flow turned them downstream. This suggests
+that the orientation reached during polarisation decides the long-term behaviour. A longer ensemble is needed to test whether the upstream state is an
+attractor or an artefact of this seed.
+\end{itemize}
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{figs/active_long_last.png}
+\caption{Long run at $t=50$: vorticity in the co-moving window (membrane coloured by the activator),
+forces on the cell, and lab-frame path.}
+\end{figure}
+
+\paragraph{Note on \code{Cell.dat}.} The cell participant writes a row at every coupling iteration,
+and checkpoint restores make $t$ non-monotone. The analysis keeps the last (converged) row of each
+window.

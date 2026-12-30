@@ -470,8 +470,10 @@ python3 ../../../scripts/animate_fsi.py .   # animation.gif, forces.png
 %=====================================================================
 \section{Open issues and next steps}\label{sec:next}
 \begin{enumerate}
-\item \textbf{FSI:} trigger vortex shedding (asymmetric perturbation, longer run). Then use the active
-(Meinhardt) cell to study migration under flow (rheotaxis), and remeshing for large displacements.
+\item \textbf{FSI (done: shedding, active cell, ensemble; \S\ref{sec:fsi2}).} Next: a larger ensemble
+(20 or more seeds) to make the downstream bias statistically significant and to test whether upstream
+migration is an attractor; vary Re and $U_0/v_{cell}$; long runs for all seeds; a nucleus in the FSI
+cell.
 \item \textbf{Exp 8 with a fixed source} at large distance, to compare directly with the thesis's
 135-time-unit re-orientation.
 \item \textbf{Sensitivity of the turn direction}: an ensemble over seeds would give a turn-direction
