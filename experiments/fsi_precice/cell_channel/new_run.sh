@@ -1,6 +1,8 @@
 #!/bin/bash
 # Create and launch a co-moving FSI run.
-# Usage: ./new_run.sh NAME PARAMS.py WINDOW TEND
+# Usage: [MESH_ARGS="--H 8 ..."] [FRAME_FORCE=U0,T_RAMP] ./new_run.sh NAME PARAMS.py WINDOW TEND
+#   MESH_ARGS    regenerate the fluid mesh with these make_mesh.py arguments
+#   FRAME_FORCE  add the co-moving frame body force in OpenFOAM (system/fvOptions)
 #   NAME    run folder under ../runs/
 #   PARAMS  cell parameter file (copied as cell/params.py)
 #   WINDOW  coupling window = fluid time step
@@ -16,6 +18,11 @@ rm -rf $F/0.[0-9]* $F/[1-9]* $F/postProcessing $F/VTK $F/log.* $F/0 $F/precice-*
 cp comoving/U comoving/p $F/0.orig/
 cp comoving/preciceDict $F/system/preciceDict
 cp -r $F/0.orig $F/0
+if [ -n "$MESH_ARGS" ]; then $F/make_case.sh $MESH_ARGS > $R/mesh.log 2>&1; fi
+if [ -n "$FRAME_FORCE" ]; then
+  U0V=${FRAME_FORCE%,*}; TR=${FRAME_FORCE#*,}
+  sed "s/U0_VAL/$U0V/; s/T_RAMP/$TR/g" comoving/fvOptions > $F/system/fvOptions
+fi
 sed -i "s/^deltaT .*/deltaT          $WINDOW;/; s/^writeInterval .*/writeInterval   0.25;/" $F/system/controlDict
 sed "s/WINDOW/$WINDOW/; s/TEND/$TEND/" comoving/precice-config.xml > $R/precice-config.xml
 cp "$PARAMS" $R/cell/params.py

@@ -1,0 +1,95 @@
+%=====================================================================
+\section{FSI II: co-moving frame, vortex shedding and the active cell in flow}\label{sec:fsi2}
+
+\subsection{Co-moving frame}
+The fluid mesh in OpenFOAM is only morphed (\code{displacementLaplacian}), never remeshed. It
+therefore tolerates displacements of a fraction of the cell radius, but not migration over many
+radii. In the co-moving formulation the fluid window follows the cell centroid $\mathbf{c}(t)$:
+\begin{itemize}
+\item The cell sends only its \emph{deformation}, $\mathbf{d} = \bX - \bX(0) - (\mathbf{c}(t)-\mathbf{c}(0))$.
+\item The cell also sends the far-field velocity
+$\mathbf{U}_{ff} = \mathbf{U}_\infty(t) - \mathbf{v}_c(t)$, imposed on the inlet, top and bottom
+patches. This uses the adapter's fluid--fluid module and a third preCICE mesh (\code{Farfield-Mesh}).
+$\mathbf{v}_c$ is the centroid velocity, smoothed over $0.05$ time units.
+\item \textbf{Frame acceleration.} The window accelerates with $\mathbf{a}=\dot{\mathbf{v}}_c$, which
+adds a fictitious body force $-\rho\mathbf{a}$ to the fluid. A first attempt added the
+corresponding traction $\rho(\mathbf{a}\cdot(\mathbf{x}-\mathbf{c}))\bnu$ on the cell side.
+\textbf{It was unstable}: it acts as a negative mass that OpenFOAM compensates only one window
+later. The force is now added \emph{inside OpenFOAM} as a coded \code{fvOptions} source,
+$\mathbf{f} = \dot{\mathbf{U}}_{ff} - \dot{\mathbf{U}}_\infty$. It then converges within each
+coupling iteration and is stable. With this force, the fluid solution is the lab-frame solution seen
+from the cell.
+\item The window was enlarged from $[-6,14]\times[-4,4]$ to $[-8,20]\times[-8,8]$ (19.3k cells),
+so that the wake does not interact with the far-field boundaries when the cell moves sideways.
+\end{itemize}
+Runs are created with \code{experiments/fsi\_precice/cell\_channel/new\_run.sh} (options
+\code{MESH\_ARGS} and \code{FRAME\_FORCE}). All runs are in \code{experiments/fsi\_precice/runs/}.
+
+\subsection{Passive cell: gust-triggered vortex shedding}
+A soft passive cell ($k_s=1$, $k_b=0.1$, $\omega=5$) in the co-moving frame, run to $T=60$.
+A transverse gust $U_y = 0.3\sin^2$ over $t\in[3,5]$ breaks the symmetry.
+\begin{itemize}
+\item \textbf{A von Kármán vortex street develops.} The lift oscillates with growing amplitude up to
+$\pm0.83$, with a period of about 10. The relative inflow speed is about $0.9$ (the cell drifts
+downstream at about 0.1), so the Strouhal number is $St = fD/U\approx 0.22$. This is the textbook
+value at $\mathrm{Re}=100$.
+\item The cell is flattened across the flow (max$|H|$ between 1.42 and 1.46), drifts 6.2 units
+downstream and oscillates sideways in phase with the shedding.
+\item Coupling: about 5 IQN-ILS iterations per window. The area is conserved exactly.
+\end{itemize}
+\begin{figure}[H]\centering
+\includegraphics[width=0.9\textwidth]{figs/shed_last.png}
+\caption{Shedding run at $t=60$: vorticity, cell, force history and lab-frame path of the cell.}
+\end{figure}
+
+\subsection{Active Meinhardt cell in flow}
+Exp~17 kinetics and mechanics ($\omega=1$, $k_s=20$, $k_b=3$, $k_p=2$), membrane $h=0.03$,
+$U_0=1$, $\mathrm{Re}=100$.
+\begin{itemize}
+\item \textbf{First run} (narrow window, frame force neglected, $T=15$). The cell polarises and
+migrates across and partly upstream, at about $1.2$ (against 2.75 without flow). Its protrusions
+shed vortices, and the forces on the cell swing by up to about 15 at each turn. Two artefacts make
+this run only qualitative: the neglected frame force (typical size 2.4, against a fluid force of
+about 6), and spurious vorticity layers at the narrow far-field boundaries.
+\item \textbf{Corrected runs:} wide window and frame force in OpenFOAM, results below.
+\end{itemize}
+
+\subsection{Seed ensemble: active cell with and without flow}
+Six seeds of the initial condition, $t\le15$. With flow: wide window, frame force in OpenFOAM
+(seed~42 is the first part of the long run). Without flow: \code{Meinhardt\_v3} with the same cell
+($h=0.03$). Metrics are computed over $t\in[2,15]$ on centroids resampled every 0.25
+(\code{scripts/analyze\_flow\_ensemble.py}, \code{experiments/fsi\_precice/ensemble.md}).
+
+\begin{table}[H]\centering\small
+\caption{Ensemble mean $\pm$ standard deviation ($n=6$ per case). $v_x$ is the velocity along the
+flow (negative means upstream).}
+\begin{tabular}{lccccc}
+\toprule
+ & speed & persistence & mean $v_x$ & upstream time fraction & $\cos\angle$(net disp., flow)\\
+\midrule
+no flow & $2.69\pm0.10$ & $0.53\pm0.06$ & $-0.30\pm1.04$ & $0.62\pm0.27$ & $-0.27\pm0.70$\\
+flow ($\mathrm{Re}=100$) & $1.54\pm0.24$ & $0.66\pm0.21$ & $+0.71\pm0.75$ & $0.29\pm0.36$ & $+0.45\pm0.81$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{The flow slows the cell by 43\%} (from 2.69 to 1.54; the ranges do not overlap). The
+pressure on the protruding front resists the protrusion, even though the drag alone would push the
+cell downstream at about 0.7.
+\item \textbf{Downstream bias.} Four of six cells end up downstream (net direction within
+$40^\circ$ of the flow). One moves across the flow and one (seed~42) upstream. Without flow the
+directions are random, and the mean $v_x$ is zero within its spread. With $n=6$ the difference in
+$v_x$ is suggestive but not yet significant ($t\approx1.9$); more seeds are needed.
+\item \textbf{Turns are smoothed.} Without flow the paths are polygons with sharp $\sim75^\circ$
+turns. With flow the paths are curved arcs: the flow bends the cell's direction continuously.
+\item Persistence is slightly higher with flow ($0.66$ against $0.53$), but it varies a lot between
+seeds.
+\end{itemize}
+\begin{figure}[H]\centering
+\includegraphics[width=0.98\textwidth]{figs/ensemble_traj.png}
+\caption{Centroid paths of the six seeds without flow (left) and with $\mathrm{Re}=100$ flow along
+$+x$ (right), $t\le15$.}
+\end{figure}
+
+LONG_RESULTS

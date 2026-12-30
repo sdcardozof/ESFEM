@@ -1,0 +1,35 @@
+FoamFile { version 2.0; format ascii; class dictionary; object fvOptions; }
+
+// Co-moving frame: fictitious body force f = -a_frame, a_frame = dv_cell/dt.
+// The far-field boundary velocity is U_ff = U_inf(t) - v_cell(t), hence
+//   -a_frame = dU_ff/dt - dU_inf/dt,
+// with U_inf the lab-frame free stream (ramp 0 -> U0 over [0, T_RAMP]; no gust).
+// With this force the fluid solution is the lab-frame one seen from the cell.
+frameAcceleration
+{
+    type            vectorCodedSource;
+    selectionMode   all;
+    fields          (U);
+    name            frameAcceleration;
+
+    codeCorrect
+    #{
+    #};
+
+    codeConstrain
+    #{
+    #};
+
+    codeAddSup
+    #{
+        const label pid = mesh_.boundaryMesh().findPatchID("inlet");
+        const volVectorField& U = mesh_.lookupObject<volVectorField>("U");
+        const scalar dt = mesh_.time().deltaTValue();
+        const scalar t = mesh_.time().value();
+        const vector aff = (U.boundaryField()[pid][0] - U.oldTime().boundaryField()[pid][0])/dt;
+        const vector ainf((t <= T_RAMP ? U0_VAL/T_RAMP : 0.0), 0, 0);
+        vector f = aff - ainf;
+        f.z() = 0;
+        eqn.source() -= f*mesh_.V();
+    #};
+}

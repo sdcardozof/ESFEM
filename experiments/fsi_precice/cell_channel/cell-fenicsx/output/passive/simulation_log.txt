@@ -1,0 +1,5 @@
+Timestamp      : 2026-12-29 18:49:45
+Wall time (s)  : 1221.6
+Stop criterion : successful simulation
+Final time     : 20.0000
+active=False omega=20.0 ks=1.0 kb=0.1 kp=0.0 fluid_scale=1.0
